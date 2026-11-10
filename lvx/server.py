@@ -14,17 +14,38 @@ from urllib.parse import urlparse, parse_qs, unquote
 
 from . import __version__, export, live, live_profiles as profiles, packs, viewer
 from .analyzer import Analyzer
-from .bundle import open_bundle, BundleError
+from .bundle import open_bundle, BundleError, SKIP_EXT, looks_binary
 from .timeparse import parse_user_time
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'web')
 MAX_UPLOAD = int(os.environ.get('LVX_MAX_UPLOAD', 20 << 30))
 
 
+MAX_BUNDLES = int(os.environ.get('LVX_MAX_BUNDLES', 10))
+BUNDLE_HINT = re.compile(r'\.(zip|tar|tgz|tar\.gz|tar\.bz2|tbz2|tar\.xz|gz|log|txt|pdf)$', re.I)
+
+
+MAX_MERGE = 10
+_IMG_EXT = {'.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.ico', '.svg'}
+_LOG_NAME = re.compile(r'\.(log|out|err|all)(\.\d+)?(\.gz)?$|^(messages|syslog|vmkernel|hostd|vpxa|fdm|vobd|vmkwarning)', re.I)
+
+
+def _kind(full, name):
+    ext = os.path.splitext(name.lower())[1]
+    if ext in _IMG_EXT:
+        return 'image'
+    if ext in SKIP_EXT:
+        return 'other'
+    if _LOG_NAME.search(name):
+        return 'log' if not looks_binary(full) else 'other'
+    return 'other' if looks_binary(full) else 'text'
+
+
 class State:
     def __init__(self):
         self.lock = threading.Lock()
         self.bundles = {}
+        self.pending = 0          # bundles currently being unpacked (count towards the limit)
         self.jobs = {}
         self.tmp = tempfile.mkdtemp(prefix='lvx_srv_')
         self.roots = [os.path.realpath(p) for p in os.environ.get('LVX_ROOTS', '').split(os.pathsep) if p]
@@ -103,6 +124,17 @@ def make_handler(state):
                     return _json(self, 200, {'ok': True, 'version': __version__, 'packs': list(packs.ENABLED)})
                 if route == ('POST', '/api/upload'):
                     return self._upload(qs)
+                if route == ('GET', '/api/bundles'):
+                    return _json(self, 200, {'max': MAX_BUNDLES, 'bundles': [
+                        {'id': k, 'name': b.display, 'source': b.source} for k, b in state.bundles.items()]})
+                if route == ('GET', '/api/ls'):
+                    return self._ls(qs)
+                if route == ('GET', '/api/tree'):
+                    return self._tree(qs)
+                if route == ('GET', '/api/raw'):
+                    return self._raw(qs)
+                if route == ('GET', '/api/mview'):
+                    return self._mview(qs)
                 if route == ('POST', '/api/open'):
                     return self._open()
                 if route == ('POST', '/api/analyze'):
@@ -237,12 +269,66 @@ def make_handler(state):
             self.end_headers()
             self.wfile.write(data)
 
-        def _register(self, path):
+        def _slot(self):
+            with state.lock:
+                if len(state.bundles) + state.pending >= MAX_BUNDLES:
+                    raise ValueError('Limit of %d open bundles reached - close one first' % MAX_BUNDLES)
+                state.pending += 1
+
+        def _register(self, path, qs=None, body=None):
+            """Open a bundle. With async=1 the unpack runs in a job (poll /api/jobs/<id>) so several can load at once."""
+            is_async = (qs and (qs.get('async') or [''])[0] == '1') or bool(body and body.get('async'))
+            self._slot()
             bid = uuid.uuid4().hex[:12]
-            b = open_bundle(bid, path, work_base=state.tmp)
-            state.bundles[bid] = b
-            files = b.list_files()
-            return _json(self, 200, {'id': bid, 'name': b.display, 'files': len(files)})
+
+            def finish(b):
+                with state.lock:
+                    state.bundles[bid] = b
+                    state.pending -= 1
+                return {'id': bid, 'name': b.display, 'files': len(b.list_files())}
+
+            if not is_async:
+                try:
+                    return _json(self, 200, finish(open_bundle(bid, path, work_base=state.tmp)))
+                except BaseException:
+                    with state.lock:
+                        state.pending -= 1
+                    raise
+            jid = uuid.uuid4().hex[:12]
+            job = dict(id=jid, state='running', progress=0.0, message='Unpacking...', result=None, error=None)
+            state.jobs[jid] = job
+
+            def work():
+                try:
+                    b = open_bundle(bid, path, work_base=state.tmp,
+                                    on_progress=lambda n: job.update(message='Unpacking... %d MB' % (n >> 20)))
+                    job['result'] = finish(b)
+                    job['state'] = 'done'
+                except Exception as e:
+                    with state.lock:
+                        state.pending -= 1
+                    job['state'], job['error'] = 'error', str(e)
+            threading.Thread(target=work, daemon=True).start()
+            _json(self, 200, {'job': jid})
+
+        def _ls(self, qs):
+            p = ((qs.get('path') or [''])[0] or os.path.join(os.path.expanduser('~'), 'Downloads')).strip().strip('"')
+            if not state.path_allowed(p):
+                return _json(self, 403, {'error': 'opening server paths is disabled or outside LVX_ROOTS'})
+            if not os.path.isdir(p):
+                return _json(self, 400, {'error': 'Not a folder: %s' % p})
+            out = []
+            for e in os.scandir(p):
+                try:
+                    isdir = e.is_dir()
+                    if not isdir and not BUNDLE_HINT.search(e.name):
+                        continue
+                    st = e.stat()
+                    out.append({'name': e.name, 'path': e.path, 'dir': isdir, 'size': 0 if isdir else st.st_size, 'mtime': st.st_mtime})
+                except OSError:
+                    continue
+            out.sort(key=lambda x: (-x['mtime'], x['name']))
+            _json(self, 200, {'path': os.path.abspath(p), 'entries': out[:500]})
 
         def _upload(self, qs):
             name = os.path.basename((qs.get('name') or ['upload.bin'])[0]) or 'upload.bin'
@@ -262,11 +348,7 @@ def make_handler(state):
             if left:
                 shutil.rmtree(d, ignore_errors=True)
                 return _json(self, 400, {'error': 'upload truncated'})
-            try:
-                self._register(dest)
-            finally:
-                if not os.environ.get('LVX_KEEP_UPLOADS'):
-                    pass   # archive remains until server exit (single-file bundles copy it); removed in cleanup()
+            self._register(dest, qs=qs)   # archive remains until server exit; removed in cleanup()
 
         def _open(self):
             body = self._body()
@@ -275,7 +357,7 @@ def make_handler(state):
                 return _json(self, 400, {'error': 'path required'})
             if not state.path_allowed(p):
                 return _json(self, 403, {'error': 'opening server paths is disabled or outside LVX_ROOTS'})
-            self._register(p)
+            self._register(p, body=body)
 
         def _analyze(self):
             body = self._body()
@@ -363,6 +445,69 @@ def make_handler(state):
                                 hit=next((x for x in lines if x['n'] == sm['line']), None),
                                 after=[x for x in lines if x['n'] > sm['line']][:ctx]))
             _json(self, 200, dict(finding=f['id'], title=f['title'], samples=out))
+
+        def _tree(self, qs):
+            """One directory level of a bundle, like the Lumberjack Log Viewer navigator."""
+            g = lambda k, d='': (qs.get(k) or [d])[0]
+            b = self._bundle(g('bundle'))
+            full = b.resolve(g('path'))
+            if not os.path.isdir(full):
+                raise KeyError('folder not found')
+            out = []
+            for e in os.scandir(full):
+                try:
+                    if e.is_dir():
+                        out.append({'name': e.name, 'kind': 'dir', 'size': 0})
+                    else:
+                        out.append({'name': e.name, 'kind': _kind(e.path, e.name), 'size': e.stat().st_size})
+                except OSError:
+                    continue
+            out.sort(key=lambda x: (x['kind'] != 'dir', x['name'].lower()))
+            rel = os.path.relpath(full, b.resolve('')).replace(os.sep, '/')
+            _json(self, 200, {'path': '' if rel == '.' else rel, 'entries': out[:5000]})
+
+        def _raw(self, qs):
+            """Download a file, or show an image inline."""
+            g = lambda k, d='': (qs.get(k) or [d])[0]
+            full = self._bundle(g('bundle')).resolve(g('path'))
+            if not os.path.isfile(full):
+                raise KeyError('file not found')
+            name = os.path.basename(full)
+            ctype = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+            inline = ctype.startswith('image/') and ctype != 'image/svg+xml' and g('dl') != '1'
+            size = os.path.getsize(full)
+            self.send_response(200)
+            self.send_header('Content-Type', ctype if inline else 'application/octet-stream')
+            self.send_header('Content-Length', str(size))
+            self.send_header('Content-Disposition', '%s; filename="%s"' % ('inline' if inline else 'attachment', re.sub(r'[^\w.\- ]', '_', name)))
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Security-Policy', 'sandbox')
+            self.end_headers()
+            with open(full, 'rb') as f:
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+
+        def _mview(self, qs):
+            g = lambda k, d='': (qs.get(k) or [d])[0]
+            b = self._bundle(g('bundle'))
+            paths = [p for p in g('paths').split('\n') if p][:MAX_MERGE]
+            if not paths:
+                raise ValueError('no logs selected')
+            fulls = []
+            for p in paths:
+                f = b.resolve(p)
+                if not os.path.isfile(f):
+                    raise KeyError('file not found: ' + p)
+                fulls.append(f)
+            res = viewer.view_merged(fulls, offset=int(g('offset', 0)), limit=int(g('limit', 500)), q=g('q'),
+                                     regex=g('regex') == '1', case=g('case') == '1', level=g('level') or None,
+                                     start=parse_user_time(g('start')) if g('start') else None,
+                                     end=parse_user_time(g('end')) if g('end') else None)
+            res['paths'] = paths
+            _json(self, 200, res)
 
         def _report(self, jid, fmt, qs=None):
             j = state.jobs.get(jid)

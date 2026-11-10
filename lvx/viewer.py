@@ -1,4 +1,5 @@
 """Server-side log viewing: paging, search (text/regex), level and time filters."""
+import heapq
 import os
 import re
 import time
@@ -126,3 +127,39 @@ def find(full, q, regex=False, case=False, cap=20000):
             if len(out) >= cap:
                 break
     return dict(lines=out, capped=len(out) >= cap)
+
+
+def view_merged(fulls, offset=0, limit=500, q='', regex=False, case=False, level=None, start=None, end=None):
+    """Several logs merged by timestamp (lines without one stay with the previous line of their own file).
+
+    Each returned line carries `src` (index into `fulls`) and `ln` (line number inside that file);
+    `n` is the position in the merged view.
+    """
+    limit = max(1, min(int(limit), 5000))
+    match = _matcher(q, regex, case)
+    minlv = LEVEL_NUM.get(level or 'debug', 0)
+    filtered = bool(match or level not in (None, '', 'all') or start or end)
+
+    def stream(idx, full):
+        eff, lv = 0, 'info'
+        for i, text in enumerate(open_text(full), 1):
+            ts = parse_ts(text, YEAR)
+            if ts:
+                eff, lv = ts, detect_level(text)
+            yield (eff, idx, i, text, lv, ts)
+
+    lines, total, kept = [], 0, 0
+    for eff, idx, i, text, lv, ts in heapq.merge(*[stream(k, f) for k, f in enumerate(fulls)]):
+        total += 1
+        if LEVEL_NUM[lv] < minlv:
+            continue
+        if (start or end) and (not eff or (start and eff < start) or (end and eff > end)):
+            continue
+        if match and not match(text):
+            continue
+        kept += 1
+        if kept > offset and len(lines) < limit:
+            d = _mk(kept, text, ts, lv)
+            d.update(src=idx, ln=i)
+            lines.append(d)
+    return dict(lines=lines, total=total, matched=kept, filtered=filtered, offset=offset)
