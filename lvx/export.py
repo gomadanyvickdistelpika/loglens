@@ -108,6 +108,10 @@ def to_markdown(res, case_pack=None):
             L.append('- _Likely a downstream symptom of:_ %s' % f['symptom_of'])
         if f.get('advice'):
             L.append('- **Next step:** %s' % f['advice'])
+        for x in f.get('scsi') or []:
+            L.append('- **SCSI decoded:** `%s` - %s' % (x['raw'], x['summary']))
+        for x in f.get('mce') or []:
+            L.append('- **MCE decoded:** `%s` - %s' % (x['status'], x['summary']))
         if f.get('search'):
             L.append('- KB search phrase: `%s`' % f['search'])
         for s in f['samples'][:3]:
@@ -162,6 +166,10 @@ def to_html(res):
             parts.append('<br><i>Likely a downstream symptom of: %s</i>' % e(f['symptom_of']))
         if f.get('advice'):
             parts.append('<br><b>Next step:</b> %s' % e(f['advice']))
+        for x in f.get('scsi') or []:
+            parts.append('<br><b>SCSI decoded:</b> <code>%s</code> - %s' % (e(x['raw']), e(x['summary'])))
+        for x in f.get('mce') or []:
+            parts.append('<br><b>MCE decoded:</b> <code>%s</code> - %s' % (e(x['status']), e(x['summary'])))
         for s in f['samples'][:3]:
             parts.append('<pre>%s:%s\n%s</pre>' % (e(s['file']), s['line'], e(s['text'])))
         parts.append(_kb_html(f.get('kb_research')))

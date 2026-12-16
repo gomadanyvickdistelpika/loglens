@@ -148,7 +148,8 @@
    "priority": 0,
    "rules": [
     "esx.mce",
-    "esx.psod"
+    "esx.psod",
+    "esx.mce_status"
    ],
    "match": "machine check|\\bMCE\\b|uncorrectable|hardware error",
    "articles": [
@@ -995,6 +996,92 @@
    ],
    "notes": "",
    "basis": "summary"
+  },
+  {
+   "topic": "Expired STS signing certificate (vCenter SSO)",
+   "priority": 0,
+   "rules": [
+    "vc.sts_signing_expired"
+   ],
+   "match": "signing certificate|invalidtimerange|time range|x509 cert|single sign-on",
+   "articles": [
+    {
+     "id": "316619",
+     "title": "\"Signing certificate is not valid\" or \"No healthy upstream\" error in vCenter Server Appliance"
+    },
+    {
+     "id": "385107",
+     "title": "vCert - Scripted vCenter expired certificate replacement"
+    },
+    {
+     "id": "438122",
+     "title": "Remove STS_INTERNAL_SSL_CERT from VECS via shell Script and SSH for vSphere 9.X"
+    },
+    {
+     "id": "316625",
+     "title": "Remove STS_INTERNAL_SSL_CERT from VECS via shell Script and SSH"
+    }
+   ],
+   "cause": "The STS signing certificate (TenantCredential in VMware Directory) is expired or the vCenter clock is outside its validity. It is separate from the Machine SSL and STS TLS certificates.",
+   "resolution": [
+    "Check STS signing certificate dates with vCert (Menu 2 > Option 8, View STS signing certificates) or VDT (VC STS Certificate Check); check NTP/time on vCenter.",
+    "Take a snapshot or backup of every vCenter in the SSO domain, then replace the STS signing certificate with vCert (Menu 3 > Option 8) and restart services.",
+    "Log evidence: vpxd.log 'Failed to read X509 cert', vpxd-svcs.log 'Server rejected the provided time range', sso/vmware-identity-sts.log 'InvalidTimeRangeException', vSphere Client 'Signing certificate is not valid'.",
+    "vCenter 9.x: STS runs on embedded Tomcat; the legacy STS_INTERNAL_SSL_CERT store reference is in /usr/lib/vmware-sso/vmware-sts/conf/catalina.properties (7.x/8.x: server.xml)."
+   ]
+  },
+  {
+   "topic": "vCenter update / patch failures",
+   "priority": 0,
+   "rules": [
+    "vc.patch_failed"
+   ],
+   "match": "installation failed|precheck|postinstallhook|vmdir|method invocation|patch|update",
+   "articles": [
+    {
+     "id": "415133",
+     "title": "vCenter 8.0.3 fails to update with error: \"Installation failed. Please collect the VC support bundle.\""
+    },
+    {
+     "id": "377755",
+     "title": "Update of vCenter to 8.0 U3x fails around 90% with 'Exception occurred in postInstallHook for content-library:Patch'"
+    },
+    {
+     "id": "441212",
+     "title": "vCenter Server 8.x Patching Fails at 80% with error \"postInstallHook for trustmanagement\""
+    },
+    {
+     "id": "415247",
+     "title": "vCenter Server Appliance Update Fails with Exception in postinstallHook for B2B-patching"
+    },
+    {
+     "id": "407202",
+     "title": "VAMI shows Installation Failed: Failed to set vmdir service to maintenance mode"
+    },
+    {
+     "id": "443678",
+     "title": "vCenter Server 8.x Patching Pre-Check Fails with Error \"Unable to retrieve the VMDir state of the vCenter\""
+    },
+    {
+     "id": "424499",
+     "title": "vCenter Server 8.x staging fails with Error in method invocation timeout"
+    },
+    {
+     "id": "426377",
+     "title": "Patching of the vCenter Server is stuck at 83% during RPM installation"
+    },
+    {
+     "id": "450683",
+     "title": "Error: Installation failed - Precheck failed during vCenter patching using ISO file"
+    }
+   ],
+   "cause": "The update stopped in one phase (precheck, staging, RPM install or a component postInstallHook). The error names the phase and often the component.",
+   "resolution": [
+    "Identify the phase and component from applmgmt.log / progress.log (and PatchRunner.log or software-packages.log when present).",
+    "If the appliance is half-patched, revert to the pre-patch snapshot (all linked vCenters together) before retrying.",
+    "Clear common blockers first: disk space, DNS/PNID, expired STS or Machine SSL certificates, VMware Directory state.",
+    "Retry from the ISO or VAMI and match the exact postInstallHook component to its KB."
+   ]
   },
   {
    "topic": "ESXi root lockout / \"Cannot login user root@127.0.0.1: no permission\"",

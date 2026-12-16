@@ -19,6 +19,10 @@ rule('esx.psod', 'ESXi purple screen / kernel panic', 'esxi', 'critical', ['cras
      'bluescreen', r'@BlueScreen|PSOD|Panic:\s|Exception \d+ in world|#PF Exception|#GP Exception',
      'Host crashed. Collect the vmkernel-zdump/core, compare the backtrace and check hardware (MCE/ECC) and driver/firmware versions.',
      search='ESXi purple diagnostic screen PSOD backtrace')
+rule('esx.mce_status', 'ESXi logged machine-check (MCE) bank status', 'esxi', 'high', ['hardware', 'crash'],
+     'mce:', r'MCE:\s*\d+:\s*cpu\d+:\s*bank\d+:\s*status=0x[0-9a-f]+',
+     'The CPU reported a machine check. The MCE decoded lines below say whether it was corrected (often a DIMM or cache starting to fail: watch the trend) or uncorrected/fatal (causes a PSOD), and which hardware area it points at. Check the server hardware log (iLO/iDRAC/XCC SEL) and engage the server vendor; update BIOS/microcode. Intel decoding only.',
+     search='ESXi MCE bank status decode machine check exception purple screen')
 rule('esx.mce', 'Machine check / uncorrectable memory error', 'esxi', 'critical', ['hardware', 'crash'],
      'machine check', r'Machine Check|uncorrectable (?:ecc|memory)|hardware error',
      'Hardware fault reported by CPU/memory. Check the BMC/iLO/iDRAC SEL, replace the failing DIMM/CPU through the OEM.',
@@ -29,7 +33,7 @@ rule('esx.apd', 'Storage: All Paths Down / device lost', 'esxi', 'critical', ['s
      search='ESXi All Paths Down APD PDL lost access to volume')
 rule('esx.scsi_sense', 'Storage: SCSI command failures (sense data)', 'esxi', 'high', ['storage'],
      'scsideviceio', r'ScsiDeviceIO:.*failed H:0x[1-9a-f]|ScsiDeviceIO:.*failed .*D:0x(?:[2-9a-f]|[0-9a-f]{2,})',
-     'Array/HBA returned SCSI errors. Decode H:/D:/P: and sense key (e.g. 0x2 not ready, 0x4 hardware error, 0xb aborted) and engage the storage vendor.',
+     'Array/HBA returned SCSI errors. See the SCSI decoded lines below (H:/D:/P:, sense key, ASC/ASCQ, command), confirm against the array vendor docs, and engage the storage vendor for MEDIUM/HARDWARE errors.',
      search='ESXi ScsiDeviceIO failed H D P sense data decode')
 rule('esx.latency', 'Storage: device I/O latency deteriorated', 'esxi', 'high', ['storage', 'performance'],
      'latency', r'performance has deteriorated|I/O latency increased from average value of \d+ microseconds to \d+',
@@ -280,12 +284,23 @@ rule('vc.cert_expired_svc', 'vCenter services down because a required certificat
      'expired', r'(?:certificate|cert).{0,80}(?:has expired|is expired|expired on)|x509: certificate has expired|CERTIFICATE_EXPIRED|certificate expired',
      'vpxd/vpxd-svcs and the reverse proxy fail at service start (or after a reboot) when Machine SSL or another VECS certificate is expired. Check expiry with vecs-cli / the vCert tool, renew (Certificate Manager/vCert), verify NTP and reverse DNS, then restart all services.',
      search='vCenter 503 services fail to start expired certificate vecs-cli vCert', root_for=('vc.503', 'vc.service_down'))
+rule('vc.sts_signing_expired', 'vCenter SSO: STS signing certificate expired or not yet valid (logins fail, 503)', 'vcenter', 'critical', ['certificate', 'auth', 'services'],
+     'signing certificate|time range|invalidtimerange|x509 cert|single sign-on server',
+     r'Signing certificate is not valid|InvalidTimeRangeException|Server rejected the provided time range|Failed to read X509 cert|Cannot connect to vCenter Single Sign-On server',
+     'The STS signing certificate (TenantCredential in VMware Directory, separate from the Machine SSL/STS TLS certificate) is expired, or the clock is outside its validity. vSphere Client logins fail and services return 503. Check STS signing certificate dates with vCert (View STS signing certificates) or VDT, check NTP/time on vCenter, then replace the STS signing certificate with vCert. Snapshot or back up every vCenter in the SSO domain first. On vCenter 9.0+, STS runs on embedded Tomcat and its TLS store reference is in /usr/lib/vmware-sso/vmware-sts/conf/catalina.properties (7.x/8.x: server.xml).',
+     search='vCenter Signing certificate is not valid No healthy upstream STS signing certificate expired vCert', root_for=('vc.503', 'vc.service_down'))
+rule('vc.patch_failed', 'vCenter update/patch failed (VAMI or CLI)', 'vcenter', 'high', ['upgrade', 'services'],
+     'installation failed|install precheck|postinstallhook|maintenance mode|vmdir state|method invocation|precheck failed',
+     r'Installation failed\. Please collect the VC support bundle|Exception occurred in install precheck phase|Exception occurred in postInstallHook for [\w:-]+|Failed to set vmdir service to maintenance mode|Unable to retrieve the VMDir state|Error in method invocation.{0,10}timeout|Precheck failed',
+     'A vCenter update or patch stopped. Find the phase (precheck, staging, RPM install, postInstallHook for a named component) in var/log/vmware/applmgmt/ (applmgmt.log, progress.log, and PatchRunner.log / software-packages.log when present) and var/log/vmware/upgrade/. Before retrying: revert to the pre-patch snapshot if the appliance is half-patched, check disk space, DNS/PNID, expired certificates (STS, Machine SSL) and the VMware Directory state, then patch again from the ISO or VAMI. Search the KB with the exact component named in the postInstallHook error.',
+     search='vCenter update failed Installation failed postInstallHook precheck applmgmt')
 
 BY_ID = {r['id']: r for r in R}
 
 _KW = {
  'esx.psod': 'bluescreen|psod|panic:|exception |#pf|#gp',
  'esx.mce': 'machine check|uncorrectable|hardware error',
+ 'esx.mce_status': 'mce:',
  'esx.apd': 'paths down|apd|permanently inaccessible|pdl|lost access|inaccessible|blocked',
  'esx.scsi_sense': 'scsideviceio',
  'esx.latency': 'deteriorated|latency increased',
@@ -347,6 +362,8 @@ _KW = {
  'vc.upg_stage2_cause': 'vpostgres-firstboot|vmdir replication status|invalid root credentials|failed to set network|already exists in the network|update manager data',
  'vc.ha_unreachable': 'agent unreachable|agent uninitialized|not reachable from vcenter|management network addresses',
  'vc.cert_expired_svc': 'expired',
+ 'vc.patch_failed': 'installation failed|install precheck|postinstallhook|maintenance mode|vmdir state|method invocation|precheck failed',
+ 'vc.sts_signing_expired': 'signing certificate|time range|invalidtimerange|x509 cert|single sign-on server',
 }
 from . import packs as _packs                       # noqa: E402
 if _packs.enabled('vates'):

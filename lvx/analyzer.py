@@ -5,7 +5,7 @@ import re
 import time
 from collections import Counter, deque
 
-from . import kb, packs, reports, vtlog, vtoolbox
+from . import certs, kb, mce, packs, reports, scsi, vmtools, vtlog, vtoolbox
 from .bundle import open_text, looks_binary
 from .rules import R
 from .timeparse import parse_ts, fmt_ts
@@ -107,7 +107,7 @@ def is_log_candidate(rel):
     if _SKIP_DIR.search(low) and '/log' not in low and not low.startswith('var/'):
         return False
     base = os.path.basename(low)
-    if _SKIP_NAME.search(base):
+    if _SKIP_NAME.search(base) or vmtools.is_tool_log(low):   # vCert / VDT output is read as a report, not as a log
         return False
     return bool(_LOGNAME.search(base))
 
@@ -287,6 +287,14 @@ class Analyzer:
                     reps.append(rep)
             except Exception as ex:
                 self.skipped.append((e['path'], 'report: %s' % ex))
+        for e in files:                               # vCert log / VDT reports collected into vc-support by their manifests
+            if vmtools.is_tool_log(e['path']):
+                try:
+                    rep = vmtools.parse_file(self.bundle.resolve(e['path']), e['path'])
+                    rep['win_start'] = self.start
+                    reps.append(rep)
+                except Exception as ex:
+                    self.skipped.append((e['path'], 'tool log: %s' % ex))
         try:
             reps += self._vates_reports(files, cand)
         except Exception as ex:                       # the extra reports are a bonus: never let them break the analysis
@@ -498,6 +506,50 @@ class Analyzer:
                 'XCP-ng /var/log full dom0 disk usage control domain'))
         return out
 
+    def _cert_findings(self, files):
+        """Certificates found in the bundle: expired, expiring within 30 days, or hostname (PNID) missing from the SAN."""
+        try:
+            host, found = certs.scan(self.bundle, files, self.anchor)
+        except Exception:
+            return []
+        self.cert_inventory = dict(hostname=host, certificates=[{k: v for k, v in c.items() if k != 'not_after'} for c in found])
+        rel = 25 if 'certificate' in self.topics else 0
+        corroborated = any(f.rule['id'] in ('esx.cert', 'vc.cert_expired_svc') for f in self.findings.values())
+        out = []
+
+        def row(c):
+            return (c['file'], 1, '%s | issuer %s | expires %s (%d days) | SAN: %s' % (
+                c['cn'] or '(no CN)', c['issuer'] or '?', c['not_after_iso'], c['days_left'], ', '.join(c['san'][:6]) or 'none'), 0, '')
+
+        groups = [
+            ('cert.expired', 'expired', 'critical', 25, 'Certificate already expired at the incident time: %s',
+             'An expired certificate (Machine SSL, solution user, STS signing, ESXi host or a trusted root) breaks logins, vpxd/vsphere-ui start and host connections. '
+             'Confirm on the live system (for-loop over vecs-cli entry list, or openssl x509 -enddate), then renew with Certificate Manager or Broadcom\'s vCert tool after a snapshot/backup of every vCenter in the SSO domain.',
+             'vCenter expired certificate vecs-cli vCert replace'),
+            ('cert.expiring', 'expiring', 'high', 10, 'Certificate expires within 30 days: %s',
+             'Not broken yet, but it will be soon. Plan the renewal now (Certificate Manager / vCert) so it does not become a P1; note that vCenter 8.0 U3h+ auto-renews VMCA-issued Machine SSL 5 days before expiry when the mode is vmca.',
+             'vCenter certificate expiring renew Machine SSL'),
+        ]
+        for fid, status, sev, bump, title, advice, search in groups:
+            use = [c for c in found if c['status'] == status]
+            if not use:
+                continue
+            names = ', '.join(sorted({'%s (%dd)' % (c['cn'] or '?', c['days_left']) for c in use}))[:200]
+            d = self._snap_dict(fid, title % names, sev, round(SEV_BASE[sev] + bump + (10 if corroborated else 0) + rel, 1),
+                                rel, corroborated, [row(c) for c in use], advice, search)
+            d.update(topics=['certificate'], source='certificates in bundle')
+            out.append(d)
+        miss = [c for c in found if c['pnid_missing']]
+        if miss:
+            d = self._snap_dict('cert.pnid_missing', 'Hostname (PNID) %s not in the certificate SAN: %s' % (host, ', '.join(sorted({c['cn'] or '?' for c in miss}))[:150]),
+                                'high', round(SEV_BASE['high'] + (10 if corroborated else 0) + rel, 1), rel, corroborated, [row(c) for c in miss],
+                                'The system hostname (PNID) is missing from the Subject Alternative Name. Clients, ESXi hosts and upgrades reject such certificates. '
+                                'Re-issue the Machine SSL certificate with the FQDN in the SAN. Hostname read from the bundle (etc/hostname): verify the real PNID on the appliance first.',
+                                'vCenter Machine SSL certificate PNID not in SAN')
+            d.update(topics=['certificate'], source='certificates in bundle')
+            out.append(d)
+        return out
+
     def _snap_dict(self, fid, title, severity, score, rel, corroborated, use, advice, search):
         return dict(
             id=fid, title=title, source='command output', kind='snapshot',
@@ -549,8 +601,11 @@ class Analyzer:
             score *= 0.5 if generic else 0.7
         if not generic and f.strong == 0 and r['severity'] in ('medium', 'low'):
             return None
+        scsi_decoded = scsi.decode_many([s['text'] for s in samples]) if 'h:0x' in text else []
         return dict(
             id=('gen.' if generic else '') + f.key[:60], title=title, source='logs',
+            scsi=scsi_decoded,
+            mce=mce.decode_many([s['text'] for s in samples]) if 'mce:' in text and 'status=0x' in text else [],
             kind='pattern' if generic else 'rule',
             severity=(f.level_max if generic else r['severity']),
             score=round(score, 1), relevance=round(rel, 1),
@@ -572,6 +627,9 @@ class Analyzer:
         if d['kind'] == 'rule':
             text = ' '.join([d['title']] + [s['text'] for s in d['samples']] + [v['message'] for v in d['variants']])
             r = kb.research(d['id'], text, d.get('search'))
+        elif d['kind'] == 'snapshot' and d['id'].startswith('cert.'):
+            text = ' '.join([d['title']] + [s['text'] for s in d['samples']])
+            r = kb.research('vc.cert_expired_svc' if d['id'] != 'cert.pnid_missing' else 'esx.cert', text, d.get('search'))
         elif d['kind'] == 'snapshot':
             text = ' '.join([d['title']] + [s['text'] for s in d['samples']])
             r = kb.research('xcp.host_disk_full' if any(self._is_vates_file(f['file']) for f in d['files']) else 'vc.disk_full', text, d.get('search'))
@@ -620,6 +678,7 @@ class Analyzer:
         items += keep_gen
         corroborated = any('disk-space' in (d.get('topics') or []) and d['kind'] == 'rule' for d in items)
         items += self._snapshot_findings(self._snapshots(files), corroborated)
+        items += self._cert_findings(files)
         self._link_symptoms(items)
         # reports
         report_out, rep_items = [], []
@@ -669,6 +728,7 @@ class Analyzer:
                         after_h=round(self.after_s / 3600, 2)),
             stats=st, findings=items, advisories=advisories, report_findings=sorted(rep_items, key=lambda d: -d['score']),
             reports=report_out, timeline=dict(bucket_s=int(self.bsize), buckets=tl),
+            certificates=getattr(self, 'cert_inventory', None),
             sequence=sequence, skipped=self.skipped[:50], kb_library=kb.library_info(packs.vendor(None, self.products)))
 
 
