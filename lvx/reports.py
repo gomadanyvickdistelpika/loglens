@@ -173,6 +173,9 @@ def report_findings(rep):
         return vtoolbox.report_findings(rep)
     if rep['kind'] == 'vtlog':
         return vtlog.report_findings(rep)
+    if rep['kind'] in ('vcert', 'vdt'):
+        from . import vmtools
+        return vmtools.report_findings(rep, rep.get('win_start'))
     out = []
     if rep['kind'] == 'toolbox':
         for m in rep['modules']:

@@ -5,7 +5,7 @@ import re
 import time
 from collections import Counter, deque
 
-from . import certs, kb, packs, reports, scsi, vtlog, vtoolbox
+from . import certs, kb, packs, reports, scsi, vmtools, vtlog, vtoolbox
 from .bundle import open_text, looks_binary
 from .rules import R
 from .timeparse import parse_ts, fmt_ts
@@ -107,7 +107,7 @@ def is_log_candidate(rel):
     if _SKIP_DIR.search(low) and '/log' not in low and not low.startswith('var/'):
         return False
     base = os.path.basename(low)
-    if _SKIP_NAME.search(base):
+    if _SKIP_NAME.search(base) or vmtools.is_tool_log(low):   # vCert / VDT output is read as a report, not as a log
         return False
     return bool(_LOGNAME.search(base))
 
@@ -287,6 +287,14 @@ class Analyzer:
                     reps.append(rep)
             except Exception as ex:
                 self.skipped.append((e['path'], 'report: %s' % ex))
+        for e in files:                               # vCert log / VDT reports collected into vc-support by their manifests
+            if vmtools.is_tool_log(e['path']):
+                try:
+                    rep = vmtools.parse_file(self.bundle.resolve(e['path']), e['path'])
+                    rep['win_start'] = self.start
+                    reps.append(rep)
+                except Exception as ex:
+                    self.skipped.append((e['path'], 'tool log: %s' % ex))
         try:
             reps += self._vates_reports(files, cand)
         except Exception as ex:                       # the extra reports are a bonus: never let them break the analysis
