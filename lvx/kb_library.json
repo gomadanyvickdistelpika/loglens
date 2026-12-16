@@ -148,7 +148,8 @@
    "priority": 0,
    "rules": [
     "esx.mce",
-    "esx.psod"
+    "esx.psod",
+    "esx.mce_status"
    ],
    "match": "machine check|\\bMCE\\b|uncorrectable|hardware error",
    "articles": [

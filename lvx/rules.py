@@ -19,6 +19,10 @@ rule('esx.psod', 'ESXi purple screen / kernel panic', 'esxi', 'critical', ['cras
      'bluescreen', r'@BlueScreen|PSOD|Panic:\s|Exception \d+ in world|#PF Exception|#GP Exception',
      'Host crashed. Collect the vmkernel-zdump/core, compare the backtrace and check hardware (MCE/ECC) and driver/firmware versions.',
      search='ESXi purple diagnostic screen PSOD backtrace')
+rule('esx.mce_status', 'ESXi logged machine-check (MCE) bank status', 'esxi', 'high', ['hardware', 'crash'],
+     'mce:', r'MCE:\s*\d+:\s*cpu\d+:\s*bank\d+:\s*status=0x[0-9a-f]+',
+     'The CPU reported a machine check. The MCE decoded lines below say whether it was corrected (often a DIMM or cache starting to fail: watch the trend) or uncorrected/fatal (causes a PSOD), and which hardware area it points at. Check the server hardware log (iLO/iDRAC/XCC SEL) and engage the server vendor; update BIOS/microcode. Intel decoding only.',
+     search='ESXi MCE bank status decode machine check exception purple screen')
 rule('esx.mce', 'Machine check / uncorrectable memory error', 'esxi', 'critical', ['hardware', 'crash'],
      'machine check', r'Machine Check|uncorrectable (?:ecc|memory)|hardware error',
      'Hardware fault reported by CPU/memory. Check the BMC/iLO/iDRAC SEL, replace the failing DIMM/CPU through the OEM.',
@@ -296,6 +300,7 @@ BY_ID = {r['id']: r for r in R}
 _KW = {
  'esx.psod': 'bluescreen|psod|panic:|exception |#pf|#gp',
  'esx.mce': 'machine check|uncorrectable|hardware error',
+ 'esx.mce_status': 'mce:',
  'esx.apd': 'paths down|apd|permanently inaccessible|pdl|lost access|inaccessible|blocked',
  'esx.scsi_sense': 'scsideviceio',
  'esx.latency': 'deteriorated|latency increased',

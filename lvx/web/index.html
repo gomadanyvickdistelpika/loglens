@@ -282,6 +282,7 @@ function renderFind() {
       + '<div class="meta">' + f.count.toLocaleString() + ' occurrences &middot; first ' + esc(f.first_seen) + ' &middot; last ' + esc(f.last_seen) + ' &middot; ' + f.files.map(x => esc(x.file) + ' (' + x.count + ')').join(', ') + '</div>';
     h += spark(f.spark);
     if (f.advice) h += '<div style="margin:6px 0"><b>Next step:</b> ' + esc(f.advice) + '</div>';
+    (f.mce || []).forEach(x => { h += '<div class="meta"><b>MCE decoded:</b> <code>' + esc(x.status) + '</code> &ndash; ' + esc(x.summary) + '</div>'; });
     (f.scsi || []).forEach(x => { h += '<div class="meta"><b>SCSI decoded:</b> <code>' + esc(x.raw) + '</code> &ndash; ' + esc(x.summary) + '</div>'; });
     if (f.search) h += '<div class="meta">KB search phrase: <code>' + esc(f.search) + '</code></div>';
     f.samples.slice(0, 3).forEach(s => { h += '<pre class="ev">' + (s.context || []).map(esc).join('\n') + (s.context && s.context.length ? '\n' : '') + '<b>' + esc(s.text) + '</b></pre><a class="lnk" data-f="' + esc(s.file) + '" data-l="' + s.line + '">open ' + esc(s.file) + ':' + s.line + ' in viewer</a> '; });

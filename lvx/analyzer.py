@@ -5,7 +5,7 @@ import re
 import time
 from collections import Counter, deque
 
-from . import certs, kb, packs, reports, scsi, vmtools, vtlog, vtoolbox
+from . import certs, kb, mce, packs, reports, scsi, vmtools, vtlog, vtoolbox
 from .bundle import open_text, looks_binary
 from .rules import R
 from .timeparse import parse_ts, fmt_ts
@@ -605,6 +605,7 @@ class Analyzer:
         return dict(
             id=('gen.' if generic else '') + f.key[:60], title=title, source='logs',
             scsi=scsi_decoded,
+            mce=mce.decode_many([s['text'] for s in samples]) if 'mce:' in text and 'status=0x' in text else [],
             kind='pattern' if generic else 'rule',
             severity=(f.level_max if generic else r['severity']),
             score=round(score, 1), relevance=round(rel, 1),
