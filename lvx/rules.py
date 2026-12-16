@@ -29,7 +29,7 @@ rule('esx.apd', 'Storage: All Paths Down / device lost', 'esxi', 'critical', ['s
      search='ESXi All Paths Down APD PDL lost access to volume')
 rule('esx.scsi_sense', 'Storage: SCSI command failures (sense data)', 'esxi', 'high', ['storage'],
      'scsideviceio', r'ScsiDeviceIO:.*failed H:0x[1-9a-f]|ScsiDeviceIO:.*failed .*D:0x(?:[2-9a-f]|[0-9a-f]{2,})',
-     'Array/HBA returned SCSI errors. Decode H:/D:/P: and sense key (e.g. 0x2 not ready, 0x4 hardware error, 0xb aborted) and engage the storage vendor.',
+     'Array/HBA returned SCSI errors. See the SCSI decoded lines below (H:/D:/P:, sense key, ASC/ASCQ, command), confirm against the array vendor docs, and engage the storage vendor for MEDIUM/HARDWARE errors.',
      search='ESXi ScsiDeviceIO failed H D P sense data decode')
 rule('esx.latency', 'Storage: device I/O latency deteriorated', 'esxi', 'high', ['storage', 'performance'],
      'latency', r'performance has deteriorated|I/O latency increased from average value of \d+ microseconds to \d+',
