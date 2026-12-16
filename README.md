@@ -97,3 +97,10 @@ across dir/zip/tgz/nested-archive formats; passes at >= 95%).
 ## Verify findings against the raw log
 
 Every finding in the web UI has **Confirm / Reject / Unsure** buttons, an optional note, and **Show log context (+-4 lines)**, which pulls the matching lines straight from the bundle file. Verdicts are kept in your browser and included in the Markdown/HTML/JSON exports ("Reviewer verdict"). API: `GET /api/evidence?job=&finding=&ctx=`, `POST /api/jobs/<id>/verdicts`.
+
+## Acknowledgements
+
+Ideas (not code) were taken from these public projects. Thank you to their authors.
+
+* **SCSI sense decoding** (`lvx/scsi.py`) was inspired by [ConvertFrom-ESXiSCSILog](https://github.com/funksoul/ConvertFrom-ESXiSCSILog) by Han, Ho-Sung (MIT), a PowerShell module that turns ESXi vmkernel SCSI codes into readable text. LogLens's tables were written separately from the public T10 SCSI standard and VMware's published H:/D:/P: status values.
+* **Certificate checks** (`lvx/certs.py`: expired, expiring within 30 days, PNID not in SAN) follow the checks that Broadcom's vCert tool documents in its public KB article 385107. No vCert code is used.
