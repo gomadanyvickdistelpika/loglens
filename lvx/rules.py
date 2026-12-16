@@ -280,6 +280,11 @@ rule('vc.cert_expired_svc', 'vCenter services down because a required certificat
      'expired', r'(?:certificate|cert).{0,80}(?:has expired|is expired|expired on)|x509: certificate has expired|CERTIFICATE_EXPIRED|certificate expired',
      'vpxd/vpxd-svcs and the reverse proxy fail at service start (or after a reboot) when Machine SSL or another VECS certificate is expired. Check expiry with vecs-cli / the vCert tool, renew (Certificate Manager/vCert), verify NTP and reverse DNS, then restart all services.',
      search='vCenter 503 services fail to start expired certificate vecs-cli vCert', root_for=('vc.503', 'vc.service_down'))
+rule('vc.sts_signing_expired', 'vCenter SSO: STS signing certificate expired or not yet valid (logins fail, 503)', 'vcenter', 'critical', ['certificate', 'auth', 'services'],
+     'signing certificate|time range|invalidtimerange|x509 cert|single sign-on server',
+     r'Signing certificate is not valid|InvalidTimeRangeException|Server rejected the provided time range|Failed to read X509 cert|Cannot connect to vCenter Single Sign-On server',
+     'The STS signing certificate (TenantCredential in VMware Directory, separate from the Machine SSL/STS TLS certificate) is expired, or the clock is outside its validity. vSphere Client logins fail and services return 503. Check STS signing certificate dates with vCert (View STS signing certificates) or VDT, check NTP/time on vCenter, then replace the STS signing certificate with vCert. Snapshot or back up every vCenter in the SSO domain first. On vCenter 9.0+, STS runs on embedded Tomcat and its TLS store reference is in /usr/lib/vmware-sso/vmware-sts/conf/catalina.properties (7.x/8.x: server.xml).',
+     search='vCenter Signing certificate is not valid No healthy upstream STS signing certificate expired vCert', root_for=('vc.503', 'vc.service_down'))
 
 BY_ID = {r['id']: r for r in R}
 
@@ -347,6 +352,7 @@ _KW = {
  'vc.upg_stage2_cause': 'vpostgres-firstboot|vmdir replication status|invalid root credentials|failed to set network|already exists in the network|update manager data',
  'vc.ha_unreachable': 'agent unreachable|agent uninitialized|not reachable from vcenter|management network addresses',
  'vc.cert_expired_svc': 'expired',
+ 'vc.sts_signing_expired': 'signing certificate|time range|invalidtimerange|x509 cert|single sign-on server',
 }
 from . import packs as _packs                       # noqa: E402
 if _packs.enabled('vates'):

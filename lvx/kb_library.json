@@ -997,6 +997,39 @@
    "basis": "summary"
   },
   {
+   "topic": "Expired STS signing certificate (vCenter SSO)",
+   "priority": 0,
+   "rules": [
+    "vc.sts_signing_expired"
+   ],
+   "match": "signing certificate|invalidtimerange|time range|x509 cert|single sign-on",
+   "articles": [
+    {
+     "id": "316619",
+     "title": "\"Signing certificate is not valid\" or \"No healthy upstream\" error in vCenter Server Appliance"
+    },
+    {
+     "id": "385107",
+     "title": "vCert - Scripted vCenter expired certificate replacement"
+    },
+    {
+     "id": "438122",
+     "title": "Remove STS_INTERNAL_SSL_CERT from VECS via shell Script and SSH for vSphere 9.X"
+    },
+    {
+     "id": "316625",
+     "title": "Remove STS_INTERNAL_SSL_CERT from VECS via shell Script and SSH"
+    }
+   ],
+   "cause": "The STS signing certificate (TenantCredential in VMware Directory) is expired or the vCenter clock is outside its validity. It is separate from the Machine SSL and STS TLS certificates.",
+   "resolution": [
+    "Check STS signing certificate dates with vCert (Menu 2 > Option 8, View STS signing certificates) or VDT (VC STS Certificate Check); check NTP/time on vCenter.",
+    "Take a snapshot or backup of every vCenter in the SSO domain, then replace the STS signing certificate with vCert (Menu 3 > Option 8) and restart services.",
+    "Log evidence: vpxd.log 'Failed to read X509 cert', vpxd-svcs.log 'Server rejected the provided time range', sso/vmware-identity-sts.log 'InvalidTimeRangeException', vSphere Client 'Signing certificate is not valid'.",
+    "vCenter 9.x: STS runs on embedded Tomcat; the legacy STS_INTERNAL_SSL_CERT store reference is in /usr/lib/vmware-sso/vmware-sts/conf/catalina.properties (7.x/8.x: server.xml)."
+   ]
+  },
+  {
    "topic": "ESXi root lockout / \"Cannot login user root@127.0.0.1: no permission\"",
    "priority": 0,
    "rules": [
