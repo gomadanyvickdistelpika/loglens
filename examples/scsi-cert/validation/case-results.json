@@ -1,0 +1,158 @@
+[
+  {
+    "id": "E1",
+    "status": "PASS",
+    "expected": [
+      "esx.scsi_sense"
+    ],
+    "actual_top": "esx.scsi_sense",
+    "ranked": [
+      {
+        "id": "esx.scsi_sense",
+        "score": 87.0
+      }
+    ]
+  },
+  {
+    "id": "E2",
+    "status": "PASS",
+    "expected": [
+      "esx.scsi_sense"
+    ],
+    "actual_top": "esx.scsi_sense",
+    "ranked": [
+      {
+        "id": "esx.scsi_sense",
+        "score": 91.0
+      },
+      {
+        "id": "esx.latency",
+        "score": 86.0
+      }
+    ]
+  },
+  {
+    "id": "E3",
+    "status": "FAIL",
+    "expected": [
+      "esx.scsi_sense"
+    ],
+    "actual_top": "esx.datastore_full",
+    "ranked": [
+      {
+        "id": "esx.datastore_full",
+        "score": 83.4
+      },
+      {
+        "id": "esx.scsi_sense",
+        "score": 62.0
+      }
+    ]
+  },
+  {
+    "id": "E4",
+    "status": "PASS",
+    "expected": [
+      "esx.psod"
+    ],
+    "actual_top": "esx.psod",
+    "ranked": [
+      {
+        "id": "esx.psod",
+        "score": 88.1
+      },
+      {
+        "id": "esx.scsi_sense",
+        "score": 43.4
+      }
+    ]
+  },
+  {
+    "id": "E5",
+    "status": "PASS",
+    "expected": [
+      "esx.scsi_sense"
+    ],
+    "actual_top": "esx.scsi_sense",
+    "ranked": [
+      {
+        "id": "esx.scsi_sense",
+        "score": 87.0
+      }
+    ]
+  },
+  {
+    "id": "V1",
+    "status": "PASS",
+    "expected": [
+      "cert.expired",
+      "vc.cert_expired_svc"
+    ],
+    "actual_top": "vc.cert_expired_svc",
+    "ranked": [
+      {
+        "id": "vc.cert_expired_svc",
+        "score": 87.7
+      },
+      {
+        "id": "vc.503",
+        "score": 86.2
+      },
+      {
+        "id": "vc.service_down",
+        "score": 76.2
+      },
+      {
+        "id": "cert.expired",
+        "score": 73
+      },
+      {
+        "id": "esx.cert",
+        "score": 51.2
+      }
+    ]
+  },
+  {
+    "id": "V2",
+    "status": "PASS",
+    "expected": [
+      "cert.expiring"
+    ],
+    "actual_top": "cert.expiring",
+    "ranked": [
+      {
+        "id": "cert.expiring",
+        "score": 38
+      }
+    ]
+  },
+  {
+    "id": "V3",
+    "status": "FAIL",
+    "expected": [
+      "cert.pnid_missing"
+    ],
+    "actual_top": "vc.host_disc",
+    "ranked": [
+      {
+        "id": "vc.host_disc",
+        "score": 84.2
+      },
+      {
+        "id": "esx.cert",
+        "score": 80.2
+      },
+      {
+        "id": "cert.pnid_missing",
+        "score": 63
+      }
+    ]
+  },
+  {
+    "id": "H1",
+    "status": "PASS",
+    "expected": [],
+    "actual_top": null,
+    "ranked": []
+  }
+]

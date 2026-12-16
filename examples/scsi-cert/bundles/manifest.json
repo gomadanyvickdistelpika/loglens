@@ -1,0 +1,80 @@
+{
+  "bundles": [
+    {
+      "bytes": 6200,
+      "extracted_bytes": 102298,
+      "file": "E1-medium-error.tgz",
+      "files": 19,
+      "id": "E1",
+      "sha256": "af0a25c28717b58ad17ca1705c084d9947dfadd8fe0e16adadca744ef52cfcc5"
+    },
+    {
+      "bytes": 6323,
+      "extracted_bytes": 101623,
+      "file": "E2-hba-timeouts.tgz",
+      "files": 19,
+      "id": "E2",
+      "sha256": "09f5edab796c75d1004f55b5b32526850bc0140fcddbce53a22125995b9930e1"
+    },
+    {
+      "bytes": 6319,
+      "extracted_bytes": 102796,
+      "file": "E3-thin-lun-full.tgz",
+      "files": 19,
+      "id": "E3",
+      "sha256": "0e3fcfac19747699d94b3d7d986b824794fda25f9e6f4990731e39171f408fcd"
+    },
+    {
+      "bytes": 11955,
+      "extracted_bytes": 236067,
+      "file": "E4-psod-with-ata-noise.tgz",
+      "files": 19,
+      "id": "E4",
+      "sha256": "7755ef04388ad0c5c8cb2475bb74724a5cbec28c947790a642e58ed43bbba63a"
+    },
+    {
+      "bytes": 6202,
+      "extracted_bytes": 102305,
+      "file": "E5-vendor-code.tgz",
+      "files": 19,
+      "id": "E5",
+      "sha256": "caf4932851330c1af261b498b818e99f8497898f7d4516289f5772d8d9d19dc9"
+    },
+    {
+      "bytes": 5976,
+      "extracted_bytes": 67399,
+      "file": "V1-machine-ssl-expired.tgz",
+      "files": 18,
+      "id": "V1",
+      "sha256": "c4f566fe3f79363011ef2bb704dc22bdaec26e480627b9ef76deafcd995ccd15"
+    },
+    {
+      "bytes": 5796,
+      "extracted_bytes": 66986,
+      "file": "V2-sts-expiring.tgz",
+      "files": 18,
+      "id": "V2",
+      "sha256": "1ef75cbc9f380bfb58b4aa31a4575ebb30f6247abcb90760736e5614396bef12"
+    },
+    {
+      "bytes": 6002,
+      "extracted_bytes": 67352,
+      "file": "V3-pnid-san-mismatch.tgz",
+      "files": 18,
+      "id": "V3",
+      "sha256": "6fe3c35280b6e6b6b8f8852ec7726679f41a560af107b28fb7fc4f445af09579"
+    },
+    {
+      "bytes": 5734,
+      "extracted_bytes": 66868,
+      "file": "H1-healthy-vcenter.tgz",
+      "files": 18,
+      "id": "H1",
+      "sha256": "a5def3c5f26720d8648c60ddabd12d50a4bfb1698589b576c508d06f40532482"
+    }
+  ],
+  "max_bundle_bytes": 2000000000,
+  "size_limit_scope": "compressed archive and extracted file payload, per bundle",
+  "skipped": [],
+  "synthetic": true
+}
