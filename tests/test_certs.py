@@ -66,5 +66,60 @@ class CertScan(unittest.TestCase):
         self.assertFalse([f for f in res['findings'] if f['id'].startswith('cert.')])
 
 
+
+def ldif_entry(pem_path, dn):
+    """Wrap a PEM file as an LDIF userCertificate:: entry folded at 76 columns, like vc-support's sts-certificates.txt."""
+    import base64
+    import ssl as _ssl
+    with open(pem_path) as fh:
+        der = _ssl.PEM_cert_to_DER_cert(fh.read())
+    line = 'userCertificate:: ' + base64.b64encode(der).decode()
+    folded = [line[:76]] + [' ' + line[i:i + 75] for i in range(76, len(line), 75)]
+    return 'dn: %s\n%s\n\n' % (dn, '\n'.join(folded))
+
+
+@unittest.skipUnless(HAVE_OPENSSL, 'openssl not installed')
+class RealVcSupportLayout(unittest.TestCase):
+    """Mirrors the layout seen in a real vCenter 8.0 U3 vc-support bundle (names only; all content invented)."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        root = os.path.join(self.d, 'vc-vc01.corp.example.test-2026-12-01--10.00-12345')
+        self.root = root
+        for sub in ('etc/vmware-vpx/ssl', 'commands', 'var/log/vmware/vpxd',
+                    'var/core/software-update/updates/8.0.3/scripts/eam/lib'):
+            os.makedirs(os.path.join(root, sub))
+        with open(os.path.join(root, 'commands/uname_-a.txt'), 'w') as fh:
+            fh.write('Linux vc01.corp.example.test 6.1.0 #1 SMP x86_64 GNU/Linux\n')
+        ssl_dir = os.path.join(root, 'etc/vmware-vpx/ssl')
+        make_cert(os.path.join(ssl_dir, 'rui.crt'), 'vc01.corp.example.test', 'DNS:vc01.corp.example.test', 400)
+        make_cert(os.path.join(ssl_dir, 'vcsoluser.crt'), 'vpxd-extension', 'DNS:vc01.corp.example.test', 400)
+        tmp = os.path.join(self.d, 'sts.pem')
+        make_cert(tmp, 'ssoserverSign', 'DNS:vc01.corp.example.test', 15)   # expires 15 days after "now"
+        with open(os.path.join(root, 'commands/sts-certificates.txt'), 'w') as fh:
+            fh.write(ldif_entry(tmp, 'cn=TenantCredential-1,cn=vsphere.local,cn=Tenants,cn=IdentityManager,cn=Services,dc=vsphere,dc=local'))
+        # An already-expired cert inside an installer payload CA bundle: must be ignored.
+        make_cert(os.path.join(root, 'var/core/software-update/updates/8.0.3/scripts/eam/lib/ca-bundle.crt'), 'Old Public Root', 'DNS:old.example.test', 1)
+        self.anchor = int(time.time()) + 5 * 86400
+        ts = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(self.anchor))
+        with open(os.path.join(root, 'var/log/vmware/vpxd/vpxd.log'), 'w') as fh:
+            fh.write(ts + ' info vpxd[1] [Originator@6876 sub=Default] started\n')
+
+    def tearDown(self):
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def test_ldif_sts_uname_hostname_and_skips_payload_ca_bundle(self):
+        res = Analyzer(open_bundle('vc', self.d), issue='vSphere Client login slow', anchor=self.anchor).run()
+        inv = res['certificates']
+        self.assertEqual(inv['hostname'], 'vc01.corp.example.test')
+        cns = {c['cn'] for c in inv['certificates']}
+        self.assertEqual(cns, {'vc01.corp.example.test', 'vpxd-extension', 'ssoserverSign'})
+        ids = {f['id']: f for f in res['findings']}
+        self.assertIn('cert.expiring', ids)
+        self.assertIn('ssoserverSign', ids['cert.expiring']['title'])
+        self.assertNotIn('cert.expired', ids)          # the payload ca-bundle cert was skipped
+        self.assertNotIn('cert.pnid_missing', ids)     # rui.crt SAN contains the FQDN
+
+
 if __name__ == '__main__':
     unittest.main()
