@@ -1030,6 +1030,59 @@
    ]
   },
   {
+   "topic": "vCenter update / patch failures",
+   "priority": 0,
+   "rules": [
+    "vc.patch_failed"
+   ],
+   "match": "installation failed|precheck|postinstallhook|vmdir|method invocation|patch|update",
+   "articles": [
+    {
+     "id": "415133",
+     "title": "vCenter 8.0.3 fails to update with error: \"Installation failed. Please collect the VC support bundle.\""
+    },
+    {
+     "id": "377755",
+     "title": "Update of vCenter to 8.0 U3x fails around 90% with 'Exception occurred in postInstallHook for content-library:Patch'"
+    },
+    {
+     "id": "441212",
+     "title": "vCenter Server 8.x Patching Fails at 80% with error \"postInstallHook for trustmanagement\""
+    },
+    {
+     "id": "415247",
+     "title": "vCenter Server Appliance Update Fails with Exception in postinstallHook for B2B-patching"
+    },
+    {
+     "id": "407202",
+     "title": "VAMI shows Installation Failed: Failed to set vmdir service to maintenance mode"
+    },
+    {
+     "id": "443678",
+     "title": "vCenter Server 8.x Patching Pre-Check Fails with Error \"Unable to retrieve the VMDir state of the vCenter\""
+    },
+    {
+     "id": "424499",
+     "title": "vCenter Server 8.x staging fails with Error in method invocation timeout"
+    },
+    {
+     "id": "426377",
+     "title": "Patching of the vCenter Server is stuck at 83% during RPM installation"
+    },
+    {
+     "id": "450683",
+     "title": "Error: Installation failed - Precheck failed during vCenter patching using ISO file"
+    }
+   ],
+   "cause": "The update stopped in one phase (precheck, staging, RPM install or a component postInstallHook). The error names the phase and often the component.",
+   "resolution": [
+    "Identify the phase and component from applmgmt.log / progress.log (and PatchRunner.log or software-packages.log when present).",
+    "If the appliance is half-patched, revert to the pre-patch snapshot (all linked vCenters together) before retrying.",
+    "Clear common blockers first: disk space, DNS/PNID, expired STS or Machine SSL certificates, VMware Directory state.",
+    "Retry from the ISO or VAMI and match the exact postInstallHook component to its KB."
+   ]
+  },
+  {
    "topic": "ESXi root lockout / \"Cannot login user root@127.0.0.1: no permission\"",
    "priority": 0,
    "rules": [

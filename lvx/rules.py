@@ -285,6 +285,11 @@ rule('vc.sts_signing_expired', 'vCenter SSO: STS signing certificate expired or 
      r'Signing certificate is not valid|InvalidTimeRangeException|Server rejected the provided time range|Failed to read X509 cert|Cannot connect to vCenter Single Sign-On server',
      'The STS signing certificate (TenantCredential in VMware Directory, separate from the Machine SSL/STS TLS certificate) is expired, or the clock is outside its validity. vSphere Client logins fail and services return 503. Check STS signing certificate dates with vCert (View STS signing certificates) or VDT, check NTP/time on vCenter, then replace the STS signing certificate with vCert. Snapshot or back up every vCenter in the SSO domain first. On vCenter 9.0+, STS runs on embedded Tomcat and its TLS store reference is in /usr/lib/vmware-sso/vmware-sts/conf/catalina.properties (7.x/8.x: server.xml).',
      search='vCenter Signing certificate is not valid No healthy upstream STS signing certificate expired vCert', root_for=('vc.503', 'vc.service_down'))
+rule('vc.patch_failed', 'vCenter update/patch failed (VAMI or CLI)', 'vcenter', 'high', ['upgrade', 'services'],
+     'installation failed|install precheck|postinstallhook|maintenance mode|vmdir state|method invocation|precheck failed',
+     r'Installation failed\. Please collect the VC support bundle|Exception occurred in install precheck phase|Exception occurred in postInstallHook for [\w:-]+|Failed to set vmdir service to maintenance mode|Unable to retrieve the VMDir state|Error in method invocation.{0,10}timeout|Precheck failed',
+     'A vCenter update or patch stopped. Find the phase (precheck, staging, RPM install, postInstallHook for a named component) in var/log/vmware/applmgmt/ (applmgmt.log, progress.log, and PatchRunner.log / software-packages.log when present) and var/log/vmware/upgrade/. Before retrying: revert to the pre-patch snapshot if the appliance is half-patched, check disk space, DNS/PNID, expired certificates (STS, Machine SSL) and the VMware Directory state, then patch again from the ISO or VAMI. Search the KB with the exact component named in the postInstallHook error.',
+     search='vCenter update failed Installation failed postInstallHook precheck applmgmt')
 
 BY_ID = {r['id']: r for r in R}
 
@@ -352,6 +357,7 @@ _KW = {
  'vc.upg_stage2_cause': 'vpostgres-firstboot|vmdir replication status|invalid root credentials|failed to set network|already exists in the network|update manager data',
  'vc.ha_unreachable': 'agent unreachable|agent uninitialized|not reachable from vcenter|management network addresses',
  'vc.cert_expired_svc': 'expired',
+ 'vc.patch_failed': 'installation failed|install precheck|postinstallhook|maintenance mode|vmdir state|method invocation|precheck failed',
  'vc.sts_signing_expired': 'signing certificate|time range|invalidtimerange|x509 cert|single sign-on server',
 }
 from . import packs as _packs                       # noqa: E402
