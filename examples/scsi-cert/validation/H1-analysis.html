@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>Log analysis report</title><style>body{font:14px/1.5 system-ui,sans-serif;max-width:980px;margin:24px auto;padding:0 16px;color:#1b1f24}h1{font-size:22px}.f{border:1px solid #d0d7de;border-radius:8px;padding:12px 14px;margin:12px 0}.b{display:inline-block;padding:1px 8px;border-radius:10px;background:#eaeef2;font-size:12px;margin-left:6px}pre{background:#f6f8fa;padding:8px;overflow:auto;border-radius:6px;font-size:12px}.crit{border-left:4px solid #cf222e}.high{border-left:4px solid #bc4c00}.medium{border-left:4px solid #9a6700}.low{border-left:4px solid #6e7781}.stale{opacity:.6}.kb{margin-top:8px;padding:8px;background:#f6f8fa;border-radius:6px;font-size:13px}</style><h1>Log analysis report</h1><p><b>Bundle:</b> H1-healthy-vcenter.tgz (vcenter)<br><b>Issue:</b> general check<br><b>Incident time:</b> 2026-12-01T14:05:00Z (user)<br><b>Window:</b> 2026-11-30T14:05:00Z &rarr; 2026-12-01T17:05:00Z</p><p><b>Noise removed:</b> 602 lines scanned, 600 in window, 0 outside; 0 out-of-window error lines ignored.</p><div class="f"><pre>## Action plan and drafts
+
+**Confidence:** low
+
+### Safe checks (READ-ONLY)
+- vami_config / appliancesh: `version.get`, `service-control --status --all` _(General)_
+- df -h   (every /storage/* volume) _(General)_
+- Cross-check the same timestamp in vpxd.log, vmon.log and vpostgres _(General)_
+
+### Risky / disruptive steps - APPROVAL REQUIRED
+- none proposed
+
+### KB applicability gate
+Product(s): vcenter; version/build: unknown. Validate both against each KB before applying it.
+
+### Missing evidence
+- Exact product, version and build (KBs are build-specific)
+- 1 file(s) were skipped (see Run info) - check they do not hold the evidence
+
+### Customer-ready draft
+```
+Hello,
+
+We analysed the supplied logs for the window 2026-11-30T14:05:00Z to 2026-12-01T17:05:00Z. Evidence points to: no significant findings. This is a hypothesis; root cause is not yet confirmed. The earliest related event is at n/a UTC. We recommend the read-only checks below before any change; no change has been made to your environment.
+
+Regards,
+[Support engineer]
+```
+
+### Internal note
+Observed: 0 finding(s), top = none (score -). Inferred: Evidence points to: no significant findings. This is a hypothesis; root cause is not yet confirmed. Unverified: Exact product, version and build (KBs are build-specific); 1 file(s) were skipped (see Run info) - check they do not hold the evidence. KB applicability: product/version unknown - verify before citing.
+</pre></div><p><small>KB research is matched from the LogLens KB library, a dated snapshot of Broadcom knowledge-base research (summaries, not article text; not a live search). Open each article and confirm it applies to your exact build before acting.</small></p>

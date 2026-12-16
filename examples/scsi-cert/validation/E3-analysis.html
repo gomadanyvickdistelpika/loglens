@@ -1,0 +1,45 @@
+<!doctype html><meta charset="utf-8"><title>Log analysis report</title><style>body{font:14px/1.5 system-ui,sans-serif;max-width:980px;margin:24px auto;padding:0 16px;color:#1b1f24}h1{font-size:22px}.f{border:1px solid #d0d7de;border-radius:8px;padding:12px 14px;margin:12px 0}.b{display:inline-block;padding:1px 8px;border-radius:10px;background:#eaeef2;font-size:12px;margin-left:6px}pre{background:#f6f8fa;padding:8px;overflow:auto;border-radius:6px;font-size:12px}.crit{border-left:4px solid #cf222e}.high{border-left:4px solid #bc4c00}.medium{border-left:4px solid #9a6700}.low{border-left:4px solid #6e7781}.stale{opacity:.6}.kb{margin-top:8px;padding:8px;background:#f6f8fa;border-radius:6px;font-size:13px}</style><h1>Log analysis report</h1><p><b>Bundle:</b> E3-thin-lun-full.tgz (esxi)<br><b>Issue:</b> several VMs paused<br><b>Incident time:</b> 2026-12-01T14:05:00Z (user)<br><b>Window:</b> 2026-11-30T14:05:00Z &rarr; 2026-12-01T17:05:00Z</p><p><b>Noise removed:</b> 905 lines scanned, 903 in window, 0 outside; 0 out-of-window error lines ignored.</p><div class="f high"><b>1. Datastore full: VM cannot write / snapshots exhausted space</b><span class="b">score 83.4</span><span class="b">high</span><br>3 occurrences &middot; first 2026-12-01T14:05:15Z &middot; last 2026-12-01T14:05:35Z<br><b>Reviewer verdict:</b> not reviewed yet<br><b>Next step:</b> A datastore ran out of free space (often from snapshot delta disks), stopping VMs. Free or extend the datastore first, then consolidate/delete snapshots; do not power on until there is headroom.<pre>vmfs/volumes/DS-PROD-02/vm01/vmware.log:121
+2026-12-01T14:05:15.000Z warning vmx[2100] DISKLIB: There is no more space for virtual disk vm01.vmdk on datastore DS-PROD-02; VM paused pending allocation</pre><pre>vmfs/volumes/DS-PROD-02/vm01/vmware.log:122
+2026-12-01T14:05:25.000Z warning vmx[2100] DISKLIB: There is no more space for virtual disk vm01.vmdk on datastore DS-PROD-02; VM paused pending allocation</pre><pre>vmfs/volumes/DS-PROD-02/vm01/vmware.log:123
+2026-12-01T14:05:35.000Z warning vmx[2100] DISKLIB: There is no more space for virtual disk vm01.vmdk on datastore DS-PROD-02; VM paused pending allocation</pre><div class="kb"><b>Broadcom KB research</b> <small>(Matched from the LogLens KB library and anonymised resolved-case templates (research snapshot 2026-10-09, not a live search).)</small><div><b>Resolved-case template CT-20: Production VM down: three snapshots filled the datastore</b> <i>(from a resolved support case, anonymised)</i>: <br>Cause: Snapshot delta disks grew until the datastore was full (stated in the case description).<br>Resolution: not captured in the research summary - open the article.<br><small>Note: The report is an opening snapshot with no documented resolution; the datastore-full KB research block gives the generic guidance.</small></div><div><b>Datastore full: VM stops with &quot;no more space for virtual disk&quot;</b> <i>(related, matched by rule only)</i>: <a href="https://knowledge.broadcom.com/external/article/318352">KB 318352</a> Virtual machine stop running with error &quot;There is no more space for virtual disk&quot;; <a href="https://knowledge.broadcom.com/external/article/318518">KB 318518</a> Storage vMotion and VM power on fails with error &quot;No space left on device&quot; on VMFS6 datastore<br>Resolution: not captured in the research summary - open the article.</div></div></div><div class="f high"><b>2. Storage: SCSI command failures (sense data)</b><span class="b">score 62.0</span><span class="b">medium</span><br>60 occurrences &middot; first 2026-12-01T14:05:00Z &middot; last 2026-12-01T14:13:51Z<br><b>Reviewer verdict:</b> not reviewed yet<br><b>Next step:</b> Array/HBA returned SCSI errors. See the SCSI decoded lines below (H:/D:/P:, sense key, ASC/ASCQ, command), confirm against the array vendor docs, and engage the storage vendor for MEDIUM/HARDWARE errors.<br><b>SCSI decoded:</b> <code>H:0x0 D:0x2 P:0x0</code> - WRITE(10) command to naa.600a0b80001234560000000000000001 failed: device says CHECK CONDITION; DATA PROTECT / Space allocation failed write protect (thin LUN out of space).<pre>var/run/log/vmkernel.log:61
+2026-12-01T14:05:00.000Z cpu6:2097181)WARNING: ScsiDeviceIO: 4325: Cmd(0x45d800) 0x2a, CmdSN 0x1 from world 2100 to dev &quot;naa.600a0b80001234560000000000000001&quot; failed H:0x0 D:0x2 P:0x0 Valid sense data: 0x7 0x27 0x7.</pre><pre>var/run/log/vmkernel.log:63
+2026-12-01T14:05:09.000Z cpu6:2097181)WARNING: ScsiDeviceIO: 4325: Cmd(0x45d801) 0x2a, CmdSN 0x2 from world 2100 to dev &quot;naa.600a0b80001234560000000000000001&quot; failed H:0x0 D:0x2 P:0x0 Valid sense data: 0x7 0x27 0x7.</pre><pre>var/run/log/vmkernel.log:64
+2026-12-01T14:05:18.000Z cpu6:2097181)WARNING: ScsiDeviceIO: 4325: Cmd(0x45d802) 0x2a, CmdSN 0x3 from world 2100 to dev &quot;naa.600a0b80001234560000000000000001&quot; failed H:0x0 D:0x2 P:0x0 Valid sense data: 0x7 0x27 0x7.</pre><div class="kb"><b>Broadcom KB research</b> <small>(Matched from the LogLens KB library (research snapshot 2026-10-09, not a live search).)</small><div><b>Interpreting SCSI sense codes (H:/D:/P: and sense triplets)</b> <i>(related, matched by rule only)</i>: <a href="https://knowledge.broadcom.com/external/article/337796">KB 337796</a> Interpreting SCSI sense codes in VMware ESXi; <a href="https://knowledge.broadcom.com/external/article/413628">KB 413628</a> Frequent ScsiDeviceIO failed logs on vmkernel logs of ESXi<br>Cause: H: = host status (0x1 lost connection to LUN, 0x5 reset, 0x8 HBA driver aborted I/O); D:0x2 = CHECK CONDITION; &quot;Valid sense data&quot; is sense key / ASC / ASCQ.<ol><li>Decode the triplet against the T10 SCSI standard; 0x4 0x44 0x0 is a hardware error (internal target failure) - involve the storage vendor.</li><li>0x5 0x20 0x0 (invalid command opcode) can be informational from the SAN, per Broadcom.</li><li>0x5 0x25 0x0 (logical unit not supported) means PDL.</li></ol></div></div></div><div class="f"><pre>## Action plan and drafts
+
+**Confidence:** medium
+
+### Safe checks (READ-ONLY)
+- do not power on until there is headroom. _(Datastore full: VM cannot write / snapshots exhausted space)_
+- See the SCSI decoded lines below (H:/D:/P:, sense key, ASC/ASCQ, command), confirm against the array vendor docs, and engage the storage vendor for MEDIUM/HARDWARE errors. _(Storage: SCSI command failures (sense data))_
+- esxcli system version get   (exact ESXi build) _(General)_
+- vmkchdev -l | head; esxcli storage core path list   (paths and state) _(General)_
+- less /var/run/log/vmkernel.log   (correlate the cited lines by timestamp) _(General)_
+
+### Risky / disruptive steps - APPROVAL REQUIRED
+- **RISKY:** Free or extend the datastore first, then consolidate/delete snapshots; _(Datastore full: VM cannot write / snapshots exhausted space)_
+
+### Rollback plan
+- Capture current state first: configuration export / snapshot of the appliance, service status, and the exact command history.
+- Write down the restore step, the owner, the success criterion and an abort threshold BEFORE changing anything.
+- Prefer a maintenance window; for ESXi/XCP-ng hosts evacuate VMs first; for vCenter take a VM snapshot or file-based backup.
+
+### KB applicability gate
+Product(s): esxi; version/build: unknown. Validate both against each KB before applying it.
+
+### Missing evidence
+- Exact product, version and build (KBs are build-specific)
+- 1 file(s) were skipped (see Run info) - check they do not hold the evidence
+
+### Customer-ready draft
+```
+Hello,
+
+We analysed the supplied logs for the window 2026-11-30T14:05:00Z to 2026-12-01T17:05:00Z. Evidence points to: Datastore full: VM cannot write / snapshots exhausted space; Storage: SCSI command failures (sense data). This is a hypothesis; root cause is not yet confirmed. The earliest related event is at 2026-12-01T14:05:15Z UTC. We recommend the read-only checks below before any change; no change has been made to your environment.
+
+Regards,
+[Support engineer]
+```
+
+### Internal note
+Observed: 2 finding(s), top = Datastore full: VM cannot write / snapshots exhausted space (score 83.4). Inferred: Evidence points to: Datastore full: VM cannot write / snapshots exhausted space; Storage: SCSI command failures (sense data). This is a hypothesis; root cause is not yet confirmed. Unverified: Exact product, version and build (KBs are build-specific); 1 file(s) were skipped (see Run info) - check they do not hold the evidence. KB applicability: product/version unknown - verify before citing.
+</pre></div><p><small>KB research is matched from the LogLens KB library, a dated snapshot of Broadcom knowledge-base research (summaries, not article text; not a live search). Open each article and confirm it applies to your exact build before acting.</small></p>

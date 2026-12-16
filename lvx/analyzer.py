@@ -650,6 +650,22 @@ class Analyzer:
                         t = max(later, key=lambda t: t['score'])
                         d['score'] = round(max(d['score'], t['score'] + 1.5), 1)
                         d['root_of'] = t['title']
+        # Evidence that explains a symptom regardless of timing (certificates carry no timestamp):
+        #  * a broken certificate in the bundle (expired, hostname/PNID not in SAN) is the cause of certificate-type failures
+        #  * a decoded SCSI 'thin LUN out of space' (DATA PROTECT 0x27/0x07) is the cause of 'datastore full' / paused VMs
+        cert_symptoms = ('vc.host_disc', 'esx.cert', 'vc.503', 'vc.sso', 'vc.service_down')
+        for d in items:
+            if d['id'] in ('cert.expired', 'cert.pnid_missing'):
+                later = [t for t in items if t['kind'] == 'rule' and t['id'] in cert_symptoms]
+            elif d['id'] == 'esx.scsi_sense' and any(x.get('sense') and (x['sense']['asc'], x['sense']['ascq']) == ('0x27', '0x7') for x in d.get('scsi') or []):
+                later = [t for t in items if t['kind'] == 'rule' and t['id'] == 'esx.datastore_full']
+            else:
+                continue
+            if later:
+                t = max(later, key=lambda t: t['score'])
+                if t['score'] >= d['score']:
+                    d['score'] = round(t['score'] + 1.5, 1)
+                    d['root_of'] = t['title']
         causes = [d for d in items if d['kind'] == 'rule' and not by_id.get(d['id'], {}).get('symptom')
                   and d['severity'] in ('critical', 'high') and d['score'] >= 40 and not d['chronic'] and d['_first']]
         for s in items:
