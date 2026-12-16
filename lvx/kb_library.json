@@ -1084,6 +1084,64 @@
    ]
   },
   {
+   "topic": "Upgrade/patch precheck blocked by SHA-1 certificates",
+   "priority": 0,
+   "rules": [
+    "esx.sha1_cert"
+   ],
+   "match": "sha1|sha-1|signature algorithm|precheck",
+   "articles": [
+    {
+     "id": "313460",
+     "title": "Upgrading vCenter Server or ESXi 8.0 fails during precheck due to a weak certificate signature algorithm"
+    },
+    {
+     "id": "433124",
+     "title": "ESXi patching pre-check fails with SHA-1 signature error due to memory exhaustion"
+    },
+    {
+     "id": "416278",
+     "title": "Standalone ESXi host upgrade fails due to Custom Certificate using weak signature SHA-1"
+    },
+    {
+     "id": "399821",
+     "title": "vCenter 8.0 Upgrade Fails Due to SHA1 Signature Algorithm in certificate chain when VMCA is a sub CA"
+    },
+    {
+     "id": "450011",
+     "title": "ESXi host patching fails with 'Incompatible' state in vSphere Lifecycle Manager (vLCM) due to HSM using SHA-certificate"
+    },
+    {
+     "id": "411295",
+     "title": "SDDC Manager pre-check fails with \"vSphere SHA1 validation failed\" during vCenter Server upgrade"
+    }
+   ],
+   "cause": "vSphere 8.0 rejects certificates (or CAs in the chain) signed with SHA-1; the upgrade or patch precheck stops.",
+   "resolution": [
+    "Find the SHA-1 certificate: host certificate, a CA in castore.pem / TRUSTED_ROOTS, a custom CA, or an HSM certificate.",
+    "Re-issue it with SHA-256 (or remove the unused SHA-1 CA), then re-run the precheck.",
+    "If resource-limit or memory errors appear at the same time, see KB 433124: the scan itself can fail and report SHA-1 wrongly."
+   ]
+  },
+  {
+   "topic": "MTU mismatch (jumbo frames) on vMotion / vSAN / NFS paths",
+   "priority": 0,
+   "rules": [
+    "net.mtu_mismatch"
+   ],
+   "match": "mtu|jumbo|vmkping|df",
+   "articles": [
+    {
+     "id": "344313",
+     "title": "Testing VMkernel network connectivity with the vmkping command"
+    }
+   ],
+   "cause": "Jumbo frames are configured on some but not all hops between hosts.",
+   "resolution": [
+    "vmkping -I vmkX -d -s 8972 <peer IP> from each host; align MTU on vmk, virtual switch and physical switch ports."
+   ]
+  },
+  {
    "topic": "ESXi root lockout / \"Cannot login user root@127.0.0.1: no permission\"",
    "priority": 0,
    "rules": [

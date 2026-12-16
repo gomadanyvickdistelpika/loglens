@@ -290,10 +290,20 @@ rule('vc.sts_signing_expired', 'vCenter SSO: STS signing certificate expired or 
      'The STS signing certificate (TenantCredential in VMware Directory, separate from the Machine SSL/STS TLS certificate) is expired, or the clock is outside its validity. vSphere Client logins fail and services return 503. Check STS signing certificate dates with vCert (View STS signing certificates) or VDT, check NTP/time on vCenter, then replace the STS signing certificate with vCert. Snapshot or back up every vCenter in the SSO domain first. On vCenter 9.0+, STS runs on embedded Tomcat and its TLS store reference is in /usr/lib/vmware-sso/vmware-sts/conf/catalina.properties (7.x/8.x: server.xml).',
      search='vCenter Signing certificate is not valid No healthy upstream STS signing certificate expired vCert', root_for=('vc.503', 'vc.service_down'))
 rule('vc.patch_failed', 'vCenter update/patch failed (VAMI or CLI)', 'vcenter', 'high', ['upgrade', 'services'],
-     'installation failed|install precheck|postinstallhook|maintenance mode|vmdir state|method invocation|precheck failed',
-     r'Installation failed\. Please collect the VC support bundle|Exception occurred in install precheck phase|Exception occurred in postInstallHook for [\w:-]+|Failed to set vmdir service to maintenance mode|Unable to retrieve the VMDir state|Error in method invocation.{0,10}timeout|Precheck failed',
+     'installation failed|install precheck|postinstallhook|maintenance mode|vmdir state|method invocation',
+     r'Installation failed\. Please collect the VC support bundle|Exception occurred in install precheck phase|Exception occurred in postInstallHook for [\w:-]+|Failed to set vmdir service to maintenance mode|Unable to retrieve the VMDir state|Error in method invocation.{0,10}timeout|Installation failed\W{0,5}Precheck failed',
      'A vCenter update or patch stopped. Find the phase (precheck, staging, RPM install, postInstallHook for a named component) in var/log/vmware/applmgmt/ (applmgmt.log, progress.log, and PatchRunner.log / software-packages.log when present) and var/log/vmware/upgrade/. Before retrying: revert to the pre-patch snapshot if the appliance is half-patched, check disk space, DNS/PNID, expired certificates (STS, Machine SSL) and the VMware Directory state, then patch again from the ISO or VAMI. Search the KB with the exact component named in the postInstallHook error.',
      search='vCenter update failed Installation failed postInstallHook precheck applmgmt')
+rule('esx.sha1_cert', 'Upgrade/patch blocked: certificate with weak SHA-1 signature', 'both', 'high', ['certificate', 'upgrade'],
+     'sha1|sha-1|weak certificate signature|unsupported ca signature|signature algorithm',
+     r'UnsupportedSHA1Cert|unsupported SHA-?1 signature|(?:unsupported|weak) (?:CA )?(?:certificate )?signature algorithm\s+sha-?1|sha1WithRSAEncryption.{0,40}(?:not supported|unsupported|weak)|SHA-?1 validation failed',
+     'vCenter or ESXi 8.0 refuses certificates signed with SHA-1, so the upgrade/patch precheck stops. Find which certificate (host, CA in castore.pem / trusted roots, custom CA or HSM) uses SHA-1, re-issue it with SHA-256, or remove the old SHA-1 CA from the trust store, then re-run the precheck. If the error appears with memory/resource-limit messages, it can be a resource exhaustion during the scan rather than a real SHA-1 certificate.',
+     search='ESXi 8.0 upgrade precheck fails weak certificate signature algorithm SHA-1')
+rule('net.mtu_mismatch', 'Network: MTU mismatch on the path (jumbo frames not passing end to end)', 'both', 'high', ['network'],
+     'mtu|df probe|vmkping',
+     r'MTU mismatch|MTU .{0,30}(?:not supported|mismatch)|large DF probe not acknowledged|vmkping .{0,60}-d.{0,60}(?:fail|100% packet loss)',
+     'Frames larger than 1500 bytes are dropped somewhere between the hosts. Test end to end with vmkping -I vmkX -d -s 8972 <peer> (8972 = 9000 minus headers), then align the MTU on vmk, vDS/vSS and every physical switch port. vMotion, vSAN and NFS fail or time out until it matches.',
+     search='vMotion fails MTU mismatch jumbo frames vmkping -d -s 8972', root_for=('esx.vmotion',))
 
 BY_ID = {r['id']: r for r in R}
 
@@ -362,7 +372,9 @@ _KW = {
  'vc.upg_stage2_cause': 'vpostgres-firstboot|vmdir replication status|invalid root credentials|failed to set network|already exists in the network|update manager data',
  'vc.ha_unreachable': 'agent unreachable|agent uninitialized|not reachable from vcenter|management network addresses',
  'vc.cert_expired_svc': 'expired',
- 'vc.patch_failed': 'installation failed|install precheck|postinstallhook|maintenance mode|vmdir state|method invocation|precheck failed',
+ 'esx.sha1_cert': 'sha1|sha-1|weak certificate signature|unsupported ca signature|signature algorithm',
+ 'net.mtu_mismatch': 'mtu|df probe|vmkping',
+ 'vc.patch_failed': 'installation failed|install precheck|postinstallhook|maintenance mode|vmdir state|method invocation',
  'vc.sts_signing_expired': 'signing certificate|time range|invalidtimerange|x509 cert|single sign-on server',
 }
 from . import packs as _packs                       # noqa: E402
