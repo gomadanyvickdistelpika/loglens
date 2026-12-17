@@ -37,11 +37,14 @@ def _safe_rel(name):
 
 
 class _Budget:
-    def __init__(self):
+    def __init__(self, on_progress=None):
         self.total = 0
+        self.on_progress = on_progress
 
     def add(self, n):
         self.total += n
+        if self.on_progress:
+            self.on_progress(self.total)
         if self.total > MAX_TOTAL:
             raise BundleError("Bundle exceeds the %d GiB extraction cap" % (MAX_TOTAL >> 30))
 
@@ -152,7 +155,7 @@ class Bundle:
         return out
 
 
-def open_bundle(bundle_id, path, work_base=None):
+def open_bundle(bundle_id, path, work_base=None, on_progress=None):
     path = os.path.abspath(path)
     if not os.path.exists(path):
         raise BundleError("Not found: %s" % path)
@@ -163,7 +166,7 @@ def open_bundle(bundle_id, path, work_base=None):
         wd = tempfile.mkdtemp(prefix='lvx_', dir=work_base)
         root = os.path.join(wd, 'bundle')
         try:
-            _extract(path, root, _Budget())
+            _extract(path, root, _Budget(on_progress))
         except Exception:
             shutil.rmtree(wd, ignore_errors=True)
             raise

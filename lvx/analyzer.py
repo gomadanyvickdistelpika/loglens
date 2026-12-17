@@ -4,6 +4,7 @@ import os
 import re
 import time
 from collections import Counter, deque
+from concurrent.futures import ProcessPoolExecutor
 
 from . import certs, kb, mce, packs, reports, scsi, vmtools, vtlog, vtoolbox
 from .bundle import open_text, looks_binary
@@ -20,6 +21,28 @@ LEVEL_NUM = {'debug': 0, 'info': 1, 'unknown': 1, 'warning': 2, 'error': 3, 'cri
 INFER = re.compile(r'\b(failed|failure|exception|cannot|unable to|timed out|timeout|lost|denied|refused|unreachable|abort(?:ed)?)\b', re.I)
 ERR_RX = re.compile(r'\b(?:error|err|crit(?:ical)?|fatal|panic)\b', re.I)
 BENIGN = re.compile(r'\b(0 errors?|no errors?|errors?[=:]\s*0\b|error_?count[=:]\s*0|without errors?|failed[=:]\s*0\b|failures?[=:]\s*0\b|errorcode[=:]\s*0\b|successfully)\b', re.I)
+
+
+_B64_RUN = re.compile(r'[A-Za-z0-9+/]{60,}={0,2}')
+
+
+def strip_blobs(line):
+    """Blank long base64-looking runs so random payload text (e.g. traceSampleB64=...) cannot match a rule keyword.
+
+    A run is only treated as a blob when it mixes upper case, lower case and digits, so long lower-case
+    paths and identifiers are left alone.
+    """
+    if len(line) < 80:
+        return line
+    return _B64_RUN.sub(_blob_sub, line)
+
+
+_DIGIT = re.compile(r'[0-9]')
+
+
+def _blob_sub(m):
+    s = m.group(0)          # only [A-Za-z0-9+/=], so the case checks below are exact
+    return '<blob>' if (s != s.lower() and s != s.upper() and _DIGIT.search(s)) else s
 
 
 def detect_level(line):
@@ -184,6 +207,235 @@ class Finding:
         self.level_max = 'info'
 
 
+# Variants kept per finding per file while scanning; the merged finding keeps the first MAX_VARIANTS.
+MAX_VARIANTS = 40
+FILE_VARIANTS = 5000
+# Bundles smaller than this are scanned in-process: starting worker processes costs more than it saves.
+PARALLEL_MIN_BYTES = 64 << 20
+MAX_WORKERS = 8
+
+
+class _FileScan:
+    """Scans ONE log file into its own findings/stats, so files can be scanned in any process and
+    merged afterwards in file order (see Analyzer._merge) with the same result as a serial pass."""
+
+    def __init__(self, cfg):
+        self.bundle = cfg['bundle']
+        self.anchor, self.start, self.end = cfg['anchor'], cfg['start'], cfg['end']
+        self.ref_ts, self.nb, self.bsize = cfg['ref_ts'], cfg['nb'], cfg['bsize']
+        self.min_level = cfg['min_level']
+        self.stats = Counter()
+        self.findings = {}
+        self.generic = {}
+        self.timeline = {}
+        self.skipped = []
+
+    def _bucket(self, ts):
+        i = int((ts - self.start) // self.bsize)
+        return min(max(i, 0), self.nb - 1)
+
+    def part(self):
+        for f in self.findings.values():
+            f.rule = None           # looked up again by id when merged; keeps the hand-over small
+        return self.stats, self.findings, self.generic, self.timeline, self.skipped
+
+    def scan(self, rel, rules):
+        full = self.bundle.resolve(rel)
+        if looks_binary(full):
+            self.skipped.append((rel, 'binary'))
+            return
+        year = time.gmtime(self.anchor).tm_year
+        if not rel.lower().endswith('.gz'):
+            head = _head_ts(full, year)
+            tail = tail_ts(full, year)
+            if head and tail and (tail < self.start or head > self.end):
+                self.stats['files_outside_window'] += 1
+                self.stats['bytes_skipped_outside_window'] += os.path.getsize(full)
+                return
+        # the per-rule file filter depends only on the file name: decide it once, not per line
+        rules = [(r, r['kws'], r['rx'].search) for r in rules if r['files'] is None or r['files'].search(rel)]
+        prev_ts, prev_level = None, 'info'
+        ctx = deque(maxlen=2)
+        dated = 0
+        first_lines = 0
+        s_total = s_dated = s_win = s_out = s_err_out = 0
+        minlv = LEVEL_NUM[self.min_level]
+        start, end = self.start, self.end
+        ref = self.ref_ts
+        benign_rx, err_rx = BENIGN.search, ERR_RX.search
+        timeline = self.timeline
+        try:
+            for lineno, line in enumerate(open_text(full), 1):
+                s_total += 1
+                if not line:
+                    continue
+                ts = parse_ts(line, year)
+                cont = False
+                if ts is not None:
+                    if ts > ref:                    # year-less syslog from the previous year
+                        ts = parse_ts(line, year - 1) or ts
+                    dated += 1
+                    s_dated += 1
+                    if ts < start or ts > end:
+                        s_out += 1
+                        if err_rx(line, 0, 150):
+                            s_err_out += 1
+                        prev_ts, prev_level = ts, 'info'
+                        ctx.append(line)
+                        continue
+                    level = detect_level(line)
+                else:
+                    first_lines += 1
+                    if prev_ts is None:
+                        if first_lines > 300 and dated == 0:
+                            self.skipped.append((rel, 'undated'))
+                            self.stats['lines_total'] += s_total
+                            return
+                        continue
+                    ts, level, cont = prev_ts, prev_level, True
+                prev_ts, prev_level = ts, level
+                if cont and (ts < start or ts > end):
+                    s_out += 1
+                    continue
+                s_win += 1
+                lnum = LEVEL_NUM[level]
+                line = strip_blobs(line)
+                low = line.lower()
+                hit = False
+                key = None
+                # every BENIGN alternative contains one of these literals, so the regex only runs when it can match
+                benign = (('error' in low or 'fail' in low or 'successfully' in low or not line.isascii())
+                          and benign_rx(line) is not None)
+                if not benign:
+                    for r, kws, rx in rules:
+                        for kw in kws:
+                            if kw in low:
+                                break
+                        else:
+                            continue
+                        if rx(line):
+                            hit = True
+                            if key is None:
+                                key = normalise(line)
+                            self._hit_rule(r, rel, lineno, ts, line, level, ctx, key)
+                if lnum >= 2:
+                    b = self._bucket(ts)
+                    tl = timeline.get(b)
+                    if tl is None:
+                        tl = timeline[b] = Counter()
+                    if not cont:
+                        tl[level] += 1
+                if not hit and lnum >= minlv and not cont and not benign:
+                    self._hit_generic(rel, lineno, ts, line, level, ctx, normalise(line))
+                ctx.append(line)
+        finally:
+            # out-of-window counters are kept even when a file fails part-way, as before
+            if s_out:
+                self.stats['lines_outside_window'] += s_out
+            if s_err_out:
+                self.stats['errors_outside_window'] += s_err_out
+        st = self.stats
+        st['lines_total'] += s_total
+        st['lines_dated'] += s_dated
+        st['lines_in_window'] += s_win
+        st['files_scanned'] += 1
+        if dated == 0:
+            self.skipped.append((rel, 'undated'))
+
+    def _touch(self, f, rel, ts, line, lineno, level, ctx, strong, key):
+        if strong:
+            f.strong += 1
+        else:
+            f.weak += 1
+        if f.first is None or ts < f.first:
+            f.first = ts
+        if f.last is None or ts > f.last:
+            f.last = ts
+        d = abs(ts - self.anchor)
+        if d < f.nearest and strong:
+            f.nearest = d
+        f.files[rel] += 1
+        f.buckets[self._bucket(ts)] += 1
+        if LEVEL_NUM[level] > LEVEL_NUM[f.level_max]:
+            f.level_max = level
+        v = f.variants.get(key)
+        if v is None:
+            if len(f.variants) < FILE_VARIANTS:
+                f.variants[key] = [1, rel, lineno]
+        else:
+            v[0] += 1
+        if len(f.head) < 3:
+            f.head.append((rel, lineno, ts, line, list(ctx)))
+        else:
+            f.tail.append((rel, lineno, ts, line, ()))
+
+    def _hit_rule(self, r, rel, lineno, ts, line, level, ctx, key):
+        f = self.findings.get(r['id'])
+        if f is None:
+            f = self.findings[r['id']] = Finding(r, r['id'])
+        strong = LEVEL_NUM[level] >= 2 or level == 'unknown' or r['any_level']
+        self._touch(f, rel, ts, line, lineno, level, ctx, strong, key)
+
+    def _hit_generic(self, rel, lineno, ts, line, level, ctx, key):
+        f = self.generic.get(key)
+        if f is None:
+            if len(self.generic) >= MAX_GENERIC:
+                self.stats['generic_dropped'] += 1
+                return
+            f = self.generic[key] = Finding(None, key)
+        self._touch(f, rel, ts, line, lineno, level, ctx, True, key)
+
+
+def _applicable(rules, products, prod_groups=None):
+    """Rules that can apply to a file of these products (main's pack-aware selection, usable in worker processes)."""
+    groups = {packs.group(p) for p in products if p != 'unknown'}
+    out = []
+    for r in rules:
+        g = packs.group(r['product'])
+        if 'unknown' in products:         # unlabelled file (kern.log, messages...): rules of the pack(s) whose products the bundle contains
+            if g in (prod_groups or ('vmware', 'vates')):
+                out.append(r)
+        elif g == 'vates':                # every Vates rule applies to any XCP-ng / XO file
+            if 'vates' in groups:
+                out.append(r)
+        elif r['product'] == 'both' and 'vmware' in groups or r['product'] in products:
+            out.append(r)
+    return out
+
+
+def _scan_file(cfg, rel):
+    fs = _FileScan(cfg)
+    try:
+        fs.scan(rel, _applicable(cfg['rules'], {classify_product(rel)} | cfg['prod_set'], cfg.get('prod_groups')))
+    except Exception as ex:   # never let one bad file abort the case
+        fs.skipped.append((rel, 'error: %s' % ex))
+    return fs.part()
+
+
+_WORKER_CFG = None
+
+
+def _worker_init(cfg):
+    global _WORKER_CFG
+    _WORKER_CFG = cfg
+
+
+def _worker_scan(rel):
+    return _scan_file(_WORKER_CFG, rel)
+
+
+def worker_count(total_bytes, n_files):
+    """Processes to scan with. LVX_WORKERS=1 forces a single process; LVX_WORKERS=N overrides the default."""
+    env = os.environ.get('LVX_WORKERS', '').strip()
+    if env.isdigit() and int(env) > 0:
+        n = int(env)
+    elif total_bytes < PARALLEL_MIN_BYTES:
+        return 1
+    else:
+        n = min(os.cpu_count() or 1, MAX_WORKERS)
+    return max(1, min(n, n_files))
+
+
 class Analyzer:
     def __init__(self, bundle, issue='', anchor=None, before_s=24 * 3600, after_s=3 * 3600,
                  min_level='warning', progress=None, extra_rules=None):
@@ -200,22 +452,11 @@ class Analyzer:
         self.generic = {}
         self.timeline = {}
         self.skipped = []
+        self.workers = 1
 
     # ---- scan helpers
     def _applicable(self, products):
-        groups = {packs.group(p) for p in products if p != 'unknown'}
-        out = []
-        for r in self.rules:
-            g = packs.group(r['product'])
-            if 'unknown' in products:         # unlabelled file (kern.log, messages...): rules of the pack(s) whose products the bundle contains
-                if g in (getattr(self, '_prod_groups', None) or ('vmware', 'vates')):
-                    out.append(r)
-            elif g == 'vates':                # every Vates rule applies to any XCP-ng / XO file (XO reports xapi/SR errors, hosts log XO-visible failures)
-                if 'vates' in groups:
-                    out.append(r)
-            elif r['product'] == 'both' and 'vmware' in groups or r['product'] in products:
-                out.append(r)
-        return out
+        return _applicable(self.rules, products, getattr(self, '_prod_groups', None))
 
     def _bucket(self, ts):
         i = int((ts - self.start) // self.bsize)
@@ -272,13 +513,7 @@ class Analyzer:
         self.ref_year = ref_year
         self._prod_set = prod_set
 
-        n = len(cand)
-        for i, e in enumerate(cand):
-            self.progress(i / max(n, 1) * 0.9, 'Scanning %s' % e['path'])
-            try:
-                self._scan(e['path'], self._applicable({classify_product(e['path'])} | prod_set))
-            except Exception as ex:   # never let one bad file abort the case
-                self.skipped.append((e['path'], 'error: %s' % ex))
+        self._scan_all(cand, prod_set)
         reps = []
         for e in report_files:
             try:
@@ -302,6 +537,7 @@ class Analyzer:
         self.progress(0.95, 'Ranking')
         out = self._build(reps, cand, files)
         out['stats']['seconds'] = round(time.time() - t0, 2)
+        out['stats']['workers'] = self.workers
         self.progress(1.0, 'Done')
         return out
 
@@ -319,137 +555,85 @@ class Analyzer:
         vt['sections']['certificates'] = vtlog.certificates(tb)
         return tb + ([vt] if vt['sections']['signatures'] or vt['sections']['certificates'] else [])
 
-    def _scan(self, rel, rules):
-        full = self.bundle.resolve(rel)
-        if looks_binary(full):
-            self.skipped.append((rel, 'binary'))
-            return
-        year = time.gmtime(self.anchor).tm_year
-        if not rel.lower().endswith('.gz'):
-            head = _head_ts(full, year)
-            tail = tail_ts(full, year)
-            if head and tail and (tail < self.start or head > self.end):
-                self.stats['files_outside_window'] += 1
-                self.stats['bytes_skipped_outside_window'] += os.path.getsize(full)
-                return
-        prev_ts, prev_level = None, 'info'
-        ctx = deque(maxlen=2)
-        dated = 0
-        first_lines = 0
-        s_total = s_dated = s_win = 0
-        minlv = LEVEL_NUM[self.min_level]
-        start, end = self.start, self.end
-        ref = self.ref_ts
-        for lineno, line in enumerate(open_text(full), 1):
-            s_total += 1
-            if not line:
-                continue
-            ts = parse_ts(line, year)
-            cont = False
-            if ts is not None:
-                if ts > ref:                    # year-less syslog from the previous year
-                    ts = parse_ts(line, year - 1) or ts
-                dated += 1
-                s_dated += 1
-                if ts < start or ts > end:
-                    self.stats['lines_outside_window'] += 1
-                    if ERR_RX.search(line, 0, 150):
-                        self.stats['errors_outside_window'] += 1
-                    prev_ts, prev_level = ts, 'info'
-                    ctx.append(line)
-                    continue
-                level = detect_level(line)
+    # ---- scanning: one _FileScan per file, merged here in file order
+    def _scan_all(self, cand, prod_set):
+        cfg = dict(bundle=self.bundle, anchor=self.anchor, start=self.start, end=self.end, ref_ts=self.ref_ts,
+                   nb=self.nb, bsize=self.bsize, min_level=self.min_level, rules=self.rules, prod_set=prod_set,
+                   prod_groups=getattr(self, '_prod_groups', None))
+        self._rule_by_id = {r['id']: r for r in self.rules}
+        rels = [e['path'] for e in cand]
+        n = len(rels)
+        done = 0
+        self.workers = worker_count(sum(e['size'] for e in cand), n)
+        if self.workers > 1:
+            try:
+                with ProcessPoolExecutor(max_workers=self.workers, initializer=_worker_init, initargs=(cfg,)) as pool:
+                    # results come back in file order, so the merge is identical to a serial scan
+                    for part in pool.map(_worker_scan, rels):
+                        self.progress(done / max(n, 1) * 0.9, 'Scanning %s' % rels[done])
+                        self._merge(part)
+                        done += 1
+            except Exception:       # no worker processes available here: finish the rest in this process
+                self.workers = 1
+        for rel in rels[done:]:
+            self.progress(done / max(n, 1) * 0.9, 'Scanning %s' % rel)
+            self._merge(_scan_file(cfg, rel))
+            done += 1
+
+    def _merge(self, part):
+        stats, findings, generic, timeline, skipped = part
+        self.stats.update(stats)
+        self.skipped.extend(skipped)
+        for b, c in timeline.items():
+            tl = self.timeline.get(b)
+            if tl is None:
+                self.timeline[b] = c
             else:
-                first_lines += 1
-                if prev_ts is None:
-                    if first_lines > 300 and dated == 0:
-                        self.skipped.append((rel, 'undated'))
-                        self.stats['lines_total'] += s_total
-                        return
+                tl.update(c)
+        for rid, pf in findings.items():
+            f = self.findings.get(rid)
+            if f is None:
+                f = self.findings[rid] = Finding(self._rule_by_id[rid], rid)
+            self._merge_finding(f, pf)
+        for key, pf in generic.items():
+            f = self.generic.get(key)
+            if f is None:
+                if len(self.generic) >= MAX_GENERIC:
+                    self.stats['generic_dropped'] += pf.strong + pf.weak
                     continue
-                ts, level, cont = prev_ts, prev_level, True
-            prev_ts, prev_level = ts, level
-            if cont and (ts < start or ts > end):
-                self.stats['lines_outside_window'] += 1
-                continue
-            s_win += 1
-            lnum = LEVEL_NUM[level]
-            low = line.lower()
-            hit = False
-            key = None
-            benign = BENIGN.search(line) is not None
-            if not benign:
-                for r in rules:
-                    if r['files'] is not None and not r['files'].search(rel):
-                        continue
-                    for kw in r['kws']:
-                        if kw in low:
-                            break
-                    else:
-                        continue
-                    if r['rx'].search(line):
-                        hit = True
-                        if key is None:
-                            key = normalise(line)
-                        self._hit_rule(r, rel, lineno, ts, line, level, ctx, key)
-            if lnum >= 2:
-                b = self._bucket(ts)
-                tl = self.timeline.setdefault(b, Counter())
-                if not cont:
-                    tl[level] += 1
-            if not hit and lnum >= minlv and not cont and not benign:
-                self._hit_generic(rel, lineno, ts, line, level, ctx, normalise(line))
-            ctx.append(line)
-        self.stats['lines_total'] += s_total
-        self.stats['lines_dated'] += s_dated
-        self.stats['lines_in_window'] += s_win
-        self.stats['files_scanned'] += 1
-        if dated == 0:
-            self.skipped.append((rel, 'undated'))
+                f = self.generic[key] = Finding(None, key)
+            self._merge_finding(f, pf)
 
-    def _touch(self, f, rel, ts, line, lineno, level, ctx, strong, key):
-        if strong:
-            f.strong += 1
-        else:
-            f.weak += 1
-        if f.first is None or ts < f.first:
-            f.first = ts
-        if f.last is None or ts > f.last:
-            f.last = ts
-        d = abs(ts - self.anchor)
-        if d < f.nearest and strong:
-            f.nearest = d
-        f.files[rel] += 1
-        f.buckets[self._bucket(ts)] += 1
-        if LEVEL_NUM[level] > LEVEL_NUM[f.level_max]:
-            f.level_max = level
-        v = f.variants.get(key)
-        if v is None:
-            if len(f.variants) < 40:
-                f.variants[key] = [1, rel, lineno]
-        else:
-            v[0] += 1
-        if len(f.head) < 3:
-            f.head.append((rel, lineno, ts, line, list(ctx)))
-        else:
-            f.tail.append((rel, lineno, ts, line, ()))
-
-    def _hit_rule(self, r, rel, lineno, ts, line, level, ctx, key):
-        f = self.findings.get(r['id'])
-        if f is None:
-            f = self.findings[r['id']] = Finding(r, r['id'])
-        strong = LEVEL_NUM[level] >= 2 or level == 'unknown' or r['any_level']
-        self._touch(f, rel, ts, line, lineno, level, ctx, strong, key)
-
-    def _hit_generic(self, rel, lineno, ts, line, level, ctx, key):
-        f = self.generic.get(key)
-        if f is None:
-            if len(self.generic) >= MAX_GENERIC:
-                self.stats['generic_dropped'] += 1
-                return
-            f = self.generic[key] = Finding(None, key)
-        self._touch(f, rel, ts, line, lineno, level, ctx, True, key)
-
+    @staticmethod
+    def _merge_finding(f, pf):
+        f.strong += pf.strong
+        f.weak += pf.weak
+        if pf.first is not None and (f.first is None or pf.first < f.first):
+            f.first = pf.first
+        if pf.last is not None and (f.last is None or pf.last > f.last):
+            f.last = pf.last
+        if pf.nearest < f.nearest:
+            f.nearest = pf.nearest
+        f.files.update(pf.files)
+        f.buckets.update(pf.buckets)
+        if LEVEL_NUM[pf.level_max] > LEVEL_NUM[f.level_max]:
+            f.level_max = pf.level_max
+        for k, v in pf.variants.items():
+            g = f.variants.get(k)
+            if g is None:
+                if len(f.variants) < MAX_VARIANTS:
+                    f.variants[k] = v
+            else:
+                g[0] += v[0]
+        # samples: the first 3 hits overall keep their context, the last 2 of the rest are the tail
+        rest = pf.head
+        room = 3 - len(f.head)
+        if room > 0:
+            f.head.extend(pf.head[:room])
+            rest = pf.head[room:]
+        for a, b, c, d, _ctx in rest:
+            f.tail.append((a, b, c, d, ()))
+        f.tail.extend(pf.tail)
 
     # ---- point-in-time command output (df/vdf): not time-windowed, shown as supporting evidence
     _DF_LINE = re.compile(r'(\d{2,3})%\s+(/\S*)\s*$')
